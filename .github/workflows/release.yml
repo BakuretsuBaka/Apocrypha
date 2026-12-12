@@ -38,7 +38,11 @@ jobs:
       - name: Stamp the version from the tag
         if: github.ref_type == 'tag'
         run: echo "VERSION = \"${GITHUB_REF_NAME#v}\"" > version.py
-      - run: python -u -m pytest tests -v -s -o faulthandler_timeout=120
+      - name: Unit tests
+        run: >
+          python -u -c "import faulthandler, sys, pytest;
+          faulthandler.dump_traceback_later(150, exit=True);
+          sys.exit(pytest.main(['tests', '-v', '-s']))"
         timeout-minutes: 6
       - run: pyinstaller --noconfirm Apocrypha.spec
       - name: Launch the built app

@@ -138,9 +138,21 @@ def wait_for_server(server, port, timeout=60):
 # The web view has no tabs or toolbar: keep local links in the window and give
 # the reader pages a way back.
 PAGE_FIXES = """
-document.querySelectorAll('a[target=_blank]').forEach(function (a) {
-  if (a.origin === location.origin) a.removeAttribute('target');
-});
+(function () {
+  function fixLinks(root) {
+    root.querySelectorAll('a[target=_blank]').forEach(function (a) {
+      if (a.origin === location.origin) a.removeAttribute('target');
+    });
+  }
+  fixLinks(document);
+  new MutationObserver(function (mutations) {
+    mutations.forEach(function (m) {
+      m.addedNodes.forEach(function (n) {
+        if (n.nodeType === 1) fixLinks(n);
+      });
+    });
+  }).observe(document.body, { childList: true, subtree: true });
+})();
 if (location.pathname.indexOf('/read/') === 0 && !document.getElementById('apocrypha-back')) {
   var back = document.createElement('button');
   back.id = 'apocrypha-back';

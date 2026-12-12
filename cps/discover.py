@@ -66,7 +66,7 @@ def _add_to_library(path, extension, title, author):
 @upload_required
 def cover():
     try:
-        data, mime_type = discover_sources.standard_ebooks_cover(request.args.get("path"))
+        data, mime_type = discover_sources.fetch_cover(request.args.get("path"))
     except (ValueError, requests.RequestException):
         abort(404)
     response = make_response(data)

@@ -17,12 +17,18 @@ from xml.etree import ElementTree
 import requests
 from lxml import html
 
-HEADERS = {"User-Agent": "Apocrypha/0.1 (desktop book library)"}
+HEADERS = {"User-Agent": "Apocrypha/0.2 (desktop book library)"}
 TIMEOUT = (10, 30)
 MAX_BYTES = 300 * 1024 * 1024
 ATOM = "{http://www.w3.org/2005/Atom}"
 
-LIBGEN_BASE_URL = "https://libgen.li"
+LIBGEN_MIRRORS = [
+    "https://libgen.vg",
+    "https://libgen.la",
+    "https://libgen.bz",
+    "https://libgen.gl",
+    "https://libgen.li",
+]
 
 
 def _get(url, **kwargs):
@@ -177,14 +183,27 @@ class LibraryGenesis:
     name = "Library Genesis"
     id_pattern = re.compile(r"^[0-9a-f]{32}$")
 
-    def __init__(self, base_url=None):
-        self._base = (base_url or LIBGEN_BASE_URL).rstrip("/")
+    def __init__(self, mirrors=None):
+        self._mirrors = [m.rstrip("/") for m in (mirrors or LIBGEN_MIRRORS)]
+        self._base = self._mirrors[0]
+
+    def _get_mirror(self, path, **kwargs):
+        """Try each mirror in order; remember the one that works."""
+        last_exc = None
+        for base in self._mirrors:
+            try:
+                resp = _get(base + path, **kwargs)
+                self._base = base
+                return resp
+            except requests.RequestException as exc:
+                last_exc = exc
+        raise last_exc
 
     def search(self, query):
         words = " ".join(re.findall(r"\w+", query))
         if not words:
             return []
-        page = html.fromstring(_get(self._base + "/index.php", params={
+        page = html.fromstring(self._get_mirror("/index.php", params={
             "req": words,
             "columns[]": ["t", "a", "i"],
             "objects[]": ["f", "e", "s", "a", "p", "w"],
@@ -208,7 +227,6 @@ class LibraryGenesis:
                 continue
             seen.add(md5)
             cover_src = (cells[0].xpath('.//img/@src') or [""])[0]
-            cover = urljoin(self._base + "/", cover_src) if cover_src else ""
             title = self._extract_title(cells[1])
             author = self._clean_authors(cells[2].text_content().strip())
             publisher = cells[3].text_content().strip()
@@ -227,7 +245,8 @@ class LibraryGenesis:
                 "title": title or "Untitled",
                 "author": author,
                 "year": re.match(r"\d{4}", year).group() if re.match(r"\d{4}", year) else "",
-                "cover": cover,
+                "cover": "",
+                "cover_path": "libgen/" + cover_src.lstrip("/") if cover_src else "",
                 "page": detail or self._base + "/ads.php?md5=" + md5,
                 "extension": extension,
                 "size": size,
@@ -278,7 +297,7 @@ class LibraryGenesis:
 
     def resolve(self, book_id):
         ads_page = html.fromstring(
-            _get(self._base + "/ads.php", params={"md5": book_id}).content)
+            self._get_mirror("/ads.php", params={"md5": book_id}).content)
         get_links = ads_page.xpath('//a[contains(@href, "get.php")]/@href')
         if not get_links:
             raise ValueError("Library Genesis did not offer a download link.")
@@ -324,6 +343,21 @@ def standard_ebooks_cover(path):
         raise ValueError("Unknown cover.")
     response = _get("https://standardebooks.org" + path)
     return response.content, "image/jpeg"
+
+
+def fetch_cover(path):
+    """Fetch a cover image by its cover_path; return (bytes, mime type)."""
+    if not path:
+        raise ValueError("No cover path.")
+    if path.startswith("libgen/"):
+        relative = path[len("libgen/"):]
+        if not re.match(r"^[A-Za-z0-9_./-]+\.(jpg|png|gif|webp)$", relative):
+            raise ValueError("Unknown cover.")
+        libgen = SOURCES.get("libgen")
+        response = libgen._get_mirror("/" + relative)
+        ct = response.headers.get("Content-Type", "image/jpeg")
+        return response.content, ct
+    return standard_ebooks_cover(path)
 
 
 def search(query, source_ids=None):

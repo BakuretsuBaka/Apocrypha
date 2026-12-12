@@ -39,10 +39,9 @@ def _fixture(name):
 
 def _parse_fixture(filename="libgen_search.html"):
     from lxml import html
-    from urllib.parse import urljoin
 
     page = html.fromstring(_fixture(filename))
-    lg = LibraryGenesis(base_url="https://libgen.test")
+    lg = LibraryGenesis(mirrors=["https://libgen.test"])
     table = page.xpath('//table[@id="tablelibgen"]')[0]
     results = []
     seen = set()
@@ -55,7 +54,6 @@ def _parse_fixture(filename="libgen_search.html"):
             continue
         seen.add(md5)
         cover_src = (cells[0].xpath('.//img/@src') or [""])[0]
-        cover = urljoin("https://libgen.test/", cover_src) if cover_src else ""
         title = lg._extract_title(cells[1])
         author = lg._clean_authors(cells[2].text_content().strip())
         year_text = cells[4].text_content().strip()
@@ -65,7 +63,7 @@ def _parse_fixture(filename="libgen_search.html"):
             "title": title or "Untitled",
             "author": author,
             "year": year_match.group() if year_match else "",
-            "cover": cover,
+            "cover_path": "libgen/" + cover_src.lstrip("/") if cover_src else "",
             "extension": cells[8].text_content().strip().lower(),
             "size": cells[7].text_content().strip(),
             "publisher": cells[3].text_content().strip(),
@@ -112,15 +110,15 @@ def test_parse_missing_metadata():
     assert book["title"] == "No Cover Book"
     assert book["author"] == ""
     assert book["year"] == ""
-    assert book["cover"] == ""
+    assert book["cover_path"] == ""
     assert book["isbn"] == ""
     assert book["extension"] == "djvu"
 
 
-def test_parse_cover_url():
+def test_parse_cover_path():
     results = _parse_fixture()
-    assert "aa11bb22cc33dd44ee55ff6677889900_small.jpg" in results[0]["cover"]
-    assert results[0]["cover"].startswith("https://libgen.test/")
+    assert "aa11bb22cc33dd44ee55ff6677889900_small.jpg" in results[0]["cover_path"]
+    assert results[0]["cover_path"].startswith("libgen/")
 
 
 def test_deduplication():
@@ -246,7 +244,7 @@ def test_id_pattern_rejects_traversal():
 # ---------------------------------------------------------------------------
 
 def test_resolve_extracts_get_link(monkeypatch):
-    lg = LibraryGenesis(base_url="https://libgen.test")
+    lg = LibraryGenesis(mirrors=["https://libgen.test"])
     ads_html = _fixture("libgen_ads.html")
 
     class FakeGetResp:
@@ -269,11 +267,12 @@ def test_resolve_extracts_get_link(monkeypatch):
 
 
 def test_resolve_no_get_link_raises(monkeypatch):
-    lg = LibraryGenesis(base_url="https://libgen.test")
+    lg = LibraryGenesis(mirrors=["https://libgen.test"])
 
     class FakeGetResp:
         content = b"<html><body>No download links here</body></html>"
         status_code = 200
+        headers = {}
         def raise_for_status(self): pass
 
     monkeypatch.setattr(ds, "_get", lambda url, **kw: FakeGetResp())
@@ -283,7 +282,7 @@ def test_resolve_no_get_link_raises(monkeypatch):
 
 
 def test_resolve_html_response_raises(monkeypatch):
-    lg = LibraryGenesis(base_url="https://libgen.test")
+    lg = LibraryGenesis(mirrors=["https://libgen.test"])
     ads_html = _fixture("libgen_ads.html")
 
     class FakeGetResp:

@@ -18,6 +18,7 @@
 
 from tempfile import gettempdir
 import os
+import sys
 import shutil
 import zipfile
 import mimetypes
@@ -29,6 +30,10 @@ from . import logger
 log = logger.create()
 
 try:
+    # On Windows, loading libmagic can crash the interpreter, which no except
+    # clause catches, so it is never imported there.
+    if sys.platform == "win32":
+        raise ImportError("libmagic is not used on Windows")
     import magic
     error = None
 except (ImportError, FileNotFoundError) as e:

@@ -63,9 +63,8 @@ def configure(settings_db, library, port):
     if first_run:
         settings.config_uploading = 1
         settings.config_calibre_web_title = APP_NAME
-        try:
-            import magic  # noqa: F401
-        except ImportError:
+        from cps.file_helper import error as no_libmagic
+        if no_libmagic:
             # No libmagic (stock macOS): rely on the file extension check.
             settings.config_check_extensions = False
         # Nobody types this password: the window signs in with a launch token.

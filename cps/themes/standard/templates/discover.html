@@ -1,0 +1,44 @@
+{% extends theme("layout.html") %}
+{% block header %}
+<style>
+  .discover-form input[type=search] { max-width: 32rem; }
+  .discover-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1.25rem; }
+  .discover-book { display: flex; flex-direction: column; gap: .35rem; }
+  .discover-book img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: rgba(128,128,128,.2); border-radius: 4px; }
+  .discover-book button { margin-top: auto; }
+</style>
+{% endblock %}
+{% block body %}
+<h2>{{_('Find books')}}</h2>
+<p class="text-muted">{{_('Public-domain and openly licensed books. To add files you already have, use Upload.')}}</p>
+<form class="discover-form mb-4" method="get" action="{{ url_for('discover.index') }}">
+  <div class="d-flex gap-2 mb-2">
+    <input class="form-control" type="search" name="q" value="{{ query }}" placeholder="{{_('Title or author')}}" required autofocus>
+    <button class="btn btn-primary" type="submit">{{_('Search')}}</button>
+  </div>
+  {% for key, source in sources.items() %}
+  <label class="me-3"><input type="checkbox" name="source" value="{{ key }}" {% if key in chosen %}checked{% endif %}> {{ source.name }}</label>
+  {% endfor %}
+</form>
+{% if failed %}<div class="alert alert-warning">{{_('No answer from:')}} {{ failed|join(', ') }}</div>{% endif %}
+{% if query and not results %}<p>{{_('No books found.')}}</p>{% endif %}
+<div class="discover-results">
+  {% for book in results %}
+  <div class="discover-book">
+    <img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy">
+    <a href="{{ book.page }}" target="_blank" rel="noopener noreferrer"><strong>{{ book.title }}</strong></a>
+    <span>{{ book.author }}</span>
+    <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}</small>
+    <form method="post" action="{{ url_for('discover.add') }}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='{{_('Adding...')}}';">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="source" value="{{ book.source }}">
+      <input type="hidden" name="id" value="{{ book.id }}">
+      <input type="hidden" name="title" value="{{ book.title }}">
+      <input type="hidden" name="author" value="{{ book.author }}">
+      <input type="hidden" name="q" value="{{ query }}">
+      <button class="btn btn-sm btn-primary w-100" type="submit">{{_('Add to library')}}</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

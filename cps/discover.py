@@ -1,0 +1,103 @@
+# -*- coding: utf-8 -*-
+#  This file is part of Apocrypha, a fork of Calibre-Web.
+#  Licensed under the GNU General Public License v3 or later.
+"""The "Find books" page: search the sources and add a book to the library."""
+
+import tempfile
+
+import requests
+from flask import Blueprint, abort, flash, make_response, redirect, request, url_for
+from flask_babel import gettext as _
+from markupsafe import Markup
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm.exc import StaleDataError
+from werkzeug.datastructures import FileStorage
+
+from . import calibre_db, config, discover_sources, helper, logger, uploader
+from .editbooks import create_book_on_upload, edit_book_comments, move_coverfile, upload_required
+from .file_helper import get_temp_dir
+from .render_template import render_title_template
+from .usermanagement import login_required_if_no_ano
+
+discover = Blueprint("discover", __name__)
+log = logger.create()
+
+
+@discover.route("/discover")
+@login_required_if_no_ano
+@upload_required
+def index():
+    query = request.args.get("q", "").strip()[:200]
+    chosen = request.args.getlist("source") or list(discover_sources.SOURCES)
+    results, failed = discover_sources.search(query, chosen) if query else ([], [])
+    return render_title_template("discover.html", title=_("Find books"), page="discover",
+                                 query=query, chosen=chosen, results=results, failed=failed,
+                                 sources=discover_sources.SOURCES)
+
+
+def _add_to_library(path, extension, title, author):
+    """Run a downloaded file through Calibre-Web's normal upload pipeline."""
+    calibre_db.create_functions(config)
+    with open(path, "rb") as stream:
+        storage = FileStorage(stream=stream, filename="{}.{}".format(
+            helper.get_valid_filename(title, chars=96), extension))
+        meta = uploader.upload(storage, "")
+    # PDF scans rarely carry usable metadata, so prefer what the source said.
+    if extension == "pdf":
+        meta = meta._replace(title=title, author=author or meta.author)
+
+    book, authors, title_dir = create_book_on_upload(False, meta)
+    changed = edit_book_comments(Markup(meta.description).unescape(), book)
+    book_id = book.id
+    error = helper.update_dir_structure(book_id, config.get_book_path(), authors[0],
+                                        meta.file_path, title_dir + meta.extension.lower())
+    move_coverfile(meta, book)
+    if changed:
+        calibre_db.set_metadata_dirty(book_id)
+    calibre_db.session.commit()
+    if error:
+        flash(error, category="error")
+    helper.add_book_to_thumbnail_cache(book_id)
+    return book_id
+
+
+@discover.route("/discover/cover")
+@login_required_if_no_ano
+@upload_required
+def cover():
+    try:
+        data, mime_type = discover_sources.standard_ebooks_cover(request.args.get("path"))
+    except (ValueError, requests.RequestException):
+        abort(404)
+    response = make_response(data)
+    response.headers["Content-Type"] = mime_type
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return response
+
+
+@discover.route("/discover/add", methods=["POST"])
+@login_required_if_no_ano
+@upload_required
+def add():
+    title = request.form.get("title", "").strip()[:300] or "Untitled"
+    author = request.form.get("author", "").strip()[:300]
+    back = url_for("discover.index", q=request.form.get("q", ""))
+    try:
+        with tempfile.NamedTemporaryFile(dir=get_temp_dir()) as target:
+            extension = discover_sources.download(request.form.get("source"),
+                                                  request.form.get("id"), target)
+            book_id = _add_to_library(target.name, extension, title, author)
+    except ValueError as e:
+        flash(str(e), category="error")
+        return redirect(back)
+    except requests.RequestException as e:
+        log.warning("Download failed: %s", e)
+        flash(_("Download failed: %(error)s", error=e), category="error")
+        return redirect(back)
+    except (OSError, OperationalError, IntegrityError, StaleDataError) as e:
+        calibre_db.session.rollback()
+        log.error_or_exception("Import failed: {}".format(e))
+        flash(_("Could not add the book: %(error)s", error=e), category="error")
+        return redirect(back)
+    flash(_("Added to your library: %(title)s", title=title), category="success")
+    return redirect(url_for("web.show_book", book_id=book_id))

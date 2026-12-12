@@ -27,7 +27,8 @@ APP_MODE             = os.environ.get('APP_MODE', 'production')
 HOME_CONFIG = os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.HOMEDIR'))
 
 # In executables updater is not available, so variable is set to False there
-UPDATER_AVAILABLE = True
+# The desktop app must not let the upstream updater overwrite this fork.
+UPDATER_AVAILABLE = not os.environ.get('APOCRYPHA_DESKTOP')
 
 # Base dir is parent of current file, necessary if called from different folder
 BASE_DIR            = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
@@ -51,7 +52,7 @@ if HOME_CONFIG:
     CONFIG_DIR = os.environ.get('CALIBRE_DBPATH', home_dir)
 else:
     CONFIG_DIR = os.environ.get('CALIBRE_DBPATH', BASE_DIR)
-    if getattr(sys, 'frozen', False):
+    if getattr(sys, 'frozen', False) and 'CALIBRE_DBPATH' not in os.environ:
         CONFIG_DIR = os.path.abspath(os.path.join(CONFIG_DIR, os.pardir))
 
 

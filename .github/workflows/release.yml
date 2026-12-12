@@ -1,0 +1,39 @@
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-15-intel, arch: x86_64 }
+          - { runner: macos-15, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --only-binary cryptography,lxml -r requirements.txt pywebview pyinstaller pytest
+      - name: Stamp the version from the tag
+        run: echo "VERSION = \"${GITHUB_REF_NAME#v}\"" > version.py
+      - run: python -m pytest tests -q
+      - run: pyinstaller --noconfirm Apocrypha.spec
+      - run: ditto -c -k --keepParent dist/Apocrypha.app Apocrypha-macos-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch }}
+          path: Apocrypha-macos-${{ matrix.arch }}.zip
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" *.zip --repo "$GITHUB_REPOSITORY" --title "Apocrypha $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

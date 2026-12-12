@@ -40,6 +40,8 @@ def main():
     from .search import search
     from .search_metadata import meta
     from .shelf import shelf
+    from .discover import discover
+    from .desktop_login import desktop
     from .tasks_status import tasks
     from .error_handler import init_errorhandler
     from .remotelogin import remotelogin
@@ -76,6 +78,8 @@ def main():
     app.register_blueprint(meta)
     app.register_blueprint(gdrive)
     app.register_blueprint(editbook)
+    app.register_blueprint(discover)
+    app.register_blueprint(desktop)
     if kobo_available:
         limiter.limit("3/minute", key_func=get_remote_address)(kobo)
         app.register_blueprint(kobo)

@@ -349,11 +349,165 @@ class LibraryGenesis:
         return "pdf"
 
 
+ANNAS_ARCHIVE_BASE = "https://annas-archive.gl"
+
+
+class AnnasArchive:
+    name = "Anna's Archive"
+    id_pattern = re.compile(r"^[0-9a-f]{32}$")
+
+    def __init__(self, base_url=None):
+        self._base = (base_url or ANNAS_ARCHIVE_BASE).rstrip("/")
+        self._session = requests.Session()
+        self._session.headers.update(HEADERS)
+
+    def _request(self, path, **kwargs):
+        url = self._base + path
+        log.info("Anna's Archive: GET %s", url)
+        resp = self._session.get(url, timeout=TIMEOUT, **kwargs)
+        if resp.status_code == 403 and (
+            b"DDoS" in resp.content[:2048]
+            or b"Checking your browser" in resp.content[:2048]
+        ):
+            raise ValueError(
+                "Anna's Archive requires browser verification. "
+                "Open annas-archive.gl in your browser, then try again."
+            )
+        resp.raise_for_status()
+        return resp
+
+    def search(self, query):
+        words = " ".join(re.findall(r"\w+", query))
+        if not words:
+            return []
+        page = html.fromstring(
+            self._request("/search", params={"q": words}).content
+        )
+        results = []
+        seen = set()
+        for item in page.xpath(
+            '//div[contains(@class, "js-aarecord-list-outer")]'
+        ):
+            md5_links = item.xpath('.//a[contains(@href, "/md5/")]/@href')
+            if not md5_links:
+                continue
+            md5_match = re.search(r"/md5/([0-9a-f]{32})", md5_links[0])
+            if not md5_match:
+                continue
+            md5 = md5_match.group(1)
+            if md5 in seen:
+                continue
+            seen.add(md5)
+
+            cover = (item.xpath('.//img/@src') or [""])[0]
+            title_els = item.xpath(
+                './/a[contains(@class, "js-vim-focus")]'
+            )
+            title = title_els[0].text_content().strip() if title_els else ""
+
+            author = ""
+            publisher = ""
+            for a in item.xpath('.//a[starts-with(@href, "/search?q=")]'):
+                inner = html.tostring(a, encoding="unicode")
+                if "user-edit" in inner and not author:
+                    author = a.text_content().strip()
+                elif "company" in inner and not publisher:
+                    publisher = a.text_content().strip()
+
+            meta_divs = item.xpath(
+                './/div[contains(@class, "text-gray-800") '
+                'and contains(@class, "text-sm")]'
+            )
+            meta_text = meta_divs[0].text or "" if meta_divs else ""
+            language, extension, size, year = self._parse_meta(meta_text)
+
+            results.append({
+                "id": md5,
+                "title": html_unescape(title) or "Untitled",
+                "author": html_unescape(author),
+                "year": year,
+                "cover": cover,
+                "page": self._base + "/md5/" + md5,
+                "extension": extension,
+                "size": size,
+                "language": language,
+            })
+        return results
+
+    @staticmethod
+    def _parse_meta(text):
+        """Parse '✅ English [en] · PDF · 1.7MB · 2000 · ...'."""
+        language = ""
+        extension = ""
+        size = ""
+        year = ""
+        for part in (p.strip() for p in (text or "").split("·")):
+            if not part:
+                continue
+            lang_match = re.search(
+                r"(?:✅\s*)?([A-Za-z][A-Za-z ()-]*)\s*\[(\w+)\]", part
+            )
+            if lang_match and not language:
+                language = lang_match.group(1).strip()
+                continue
+            if re.match(r"^[A-Z]{2,5}$", part):
+                extension = part.lower()
+                continue
+            if re.match(r"^[\d.]+\s*[KMG]?B$", part, re.I):
+                size = part
+                continue
+            if re.match(r"^\d{4}$", part):
+                year = part
+                continue
+        return language, extension, size, year
+
+    def resolve(self, book_id):
+        log.info("Resolving Anna's Archive MD5: %s", book_id)
+        last_exc = None
+        for server_idx in (2, 3, 4, 5, 0, 1):
+            try:
+                resp = self._request(
+                    "/slow_download/{}/0/{}".format(book_id, server_idx)
+                )
+                page = html.fromstring(resp.content)
+                for href in page.xpath("//a/@href"):
+                    if (
+                        book_id in href
+                        and href.startswith("http")
+                        and "annas-archive" not in href
+                    ):
+                        ext = self._extension_from_url(href)
+                        log.info("Download URL from server #%d: %s",
+                                 server_idx + 1, href)
+                        return href, ext
+            except (requests.RequestException, ValueError) as exc:
+                log.info("Slow server #%d failed: %s", server_idx + 1, exc)
+                last_exc = exc
+                continue
+        if last_exc:
+            raise last_exc
+        raise ValueError(
+            "Anna's Archive did not provide a download link for this book."
+        )
+
+    @staticmethod
+    def _extension_from_url(url):
+        path = urlparse(url).path
+        ext_match = re.search(r"\.(\w{2,5})$", path)
+        if ext_match:
+            ext = ext_match.group(1).lower()
+            if ext in ("pdf", "epub", "djvu", "mobi", "azw3", "fb2",
+                        "txt", "cbr", "cbz"):
+                return ext
+        return "pdf"
+
+
 SOURCES = {
     "standardebooks": StandardEbooks(),
     "gutenberg": Gutenberg(),
     "archive": InternetArchive(),
     "libgen": LibraryGenesis(),
+    "annas": AnnasArchive(),
 }
 
 

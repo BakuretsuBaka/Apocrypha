@@ -195,7 +195,9 @@ def show_window():
         # Linux builds bundle Qt; macOS and Windows use the system web view.
         webview.start(check_for_updates, (window, True), menu=menu, private_mode=False,
                       gui="qt" if sys.platform.startswith("linux") else None,
-                      icon=os.path.join(BASE_DIR, "assets", "icon.png"),
+                      # macOS and Windows take the icon from the app itself.
+                      icon=os.path.join(BASE_DIR, "assets", "icon.png")
+                      if sys.platform.startswith("linux") else None,
                       storage_path=os.path.join(data_dir(), "webview"))
     finally:
         server.terminate()

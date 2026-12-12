@@ -18,7 +18,11 @@ def read_log():
 deadline = time.time() + 180
 while "Desktop window signed in" not in read_log():
     if app.poll() is not None or time.time() > deadline:
-        print(read_log()[-4000:])
+        print("exit code:", app.poll())
+        print(read_log()[-2000:])
+        report = os.path.join(home, "window.log")
+        if os.path.exists(report):
+            print(open(report, encoding="utf-8", errors="replace").read()[-4000:])
         app.kill()
         sys.exit("the window never loaded the library")
     time.sleep(1)

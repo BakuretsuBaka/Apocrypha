@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 APP_NAME = "Apocrypha"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -209,4 +210,11 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--server":
         serve(int(sys.argv[2]))
     else:
-        show_window()
+        try:
+            show_window()
+        except BaseException:
+            # A windowed build has nowhere to print, so keep the reason on disk.
+            os.makedirs(data_dir(), exist_ok=True)
+            with open(os.path.join(data_dir(), "window.log"), "a", encoding="utf-8") as report:
+                traceback.print_exc(file=report)
+            raise

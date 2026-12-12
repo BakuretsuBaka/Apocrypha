@@ -79,11 +79,29 @@ def quit_with_parent():
     parent = os.getppid()
 
     def watch():
-        while os.getppid() == parent:
-            time.sleep(1)
+        if os.name == "nt":
+            # Windows keeps reporting a dead parent's id, so wait on the process.
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            handle = kernel32.OpenProcess(0x00100000, False, parent)  # SYNCHRONIZE
+            if not handle:
+                return
+            kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
+        else:
+            while os.getppid() == parent:
+                time.sleep(1)
         os._exit(0)
 
     threading.Thread(target=watch, daemon=True).start()
+
+
+def ensure_streams():
+    """A windowed Windows build has no stdout or stderr; give libraries one."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w"))
 
 
 def serve(port):
@@ -144,7 +162,7 @@ def check_for_updates(window, quiet):
             if not quiet:
                 window.create_confirmation_dialog(APP_NAME, "You have the latest version.")
             return
-        if app_update.app_bundle() and window.create_confirmation_dialog(
+        if app_update.installed_app() and window.create_confirmation_dialog(
                 APP_NAME, "Version {} is available. Install it and restart?".format(update["version"])):
             app_update.install(update)
             window.destroy()
@@ -174,7 +192,10 @@ def show_window():
             width=1200, height=800, min_size=(800, 600), text_select=True)
         window.events.loaded += lambda: window.evaluate_js(PAGE_FIXES)
         menu = [Menu("Updates", [MenuAction("Check for Updates", lambda: check_for_updates(window, False))])]
+        # Linux builds bundle Qt; macOS and Windows use the system web view.
         webview.start(check_for_updates, (window, True), menu=menu, private_mode=False,
+                      gui="qt" if sys.platform.startswith("linux") else None,
+                      icon=os.path.join(BASE_DIR, "assets", "icon.png"),
                       storage_path=os.path.join(data_dir(), "webview"))
     finally:
         server.terminate()
@@ -185,6 +206,7 @@ def show_window():
 
 
 if __name__ == "__main__":
+    ensure_streams()
     if len(sys.argv) == 3 and sys.argv[1] == "--server":
         serve(int(sys.argv[2]))
     else:

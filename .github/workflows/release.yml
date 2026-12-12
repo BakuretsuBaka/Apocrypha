@@ -8,33 +8,63 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { runner: macos-15-intel, arch: x86_64 }
-          - { runner: macos-15, arch: arm64 }
+          - { runner: macos-15-intel, name: macos-x86_64 }
+          - { runner: macos-15, name: macos-arm64 }
+          - { runner: windows-2022, name: windows-x86_64 }
+          - { runner: ubuntu-22.04, name: linux-x86_64 }
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: System libraries for the Linux window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libegl1 libgl1 libnss3 libasound2 libxkbcommon-x11-0 libxkbfile1 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libmagic1
       - run: pip install --only-binary cryptography,lxml -r requirements.txt pywebview pyinstaller pytest
+      - if: runner.os == 'Linux'
+        run: pip install "pywebview[qt]"
       - name: Stamp the version from the tag
+        if: github.ref_type == 'tag'
         run: echo "VERSION = \"${GITHUB_REF_NAME#v}\"" > version.py
       - run: python -m pytest tests -q
       - run: pyinstaller --noconfirm Apocrypha.spec
-      - run: ditto -c -k --keepParent dist/Apocrypha.app Apocrypha-macos-${{ matrix.arch }}.zip
+      - name: Launch the built app
+        run: |
+          case "$RUNNER_OS" in
+            macOS) python tests/smoke.py dist/Apocrypha.app/Contents/MacOS/Apocrypha ;;
+            Windows) python tests/smoke.py dist/Apocrypha/Apocrypha.exe ;;
+            Linux) xvfb-run -a python tests/smoke.py dist/Apocrypha/Apocrypha ;;
+          esac
+      - name: Package
+        run: |
+          case "$RUNNER_OS" in
+            macOS) ditto -c -k --keepParent dist/Apocrypha.app Apocrypha-${{ matrix.name }}.zip ;;
+            Windows) (cd dist && 7z a ../Apocrypha-${{ matrix.name }}.zip Apocrypha) ;;
+            Linux) tar -C dist -czf Apocrypha-${{ matrix.name }}.tar.gz Apocrypha ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.arch }}
-          path: Apocrypha-macos-${{ matrix.arch }}.zip
+          name: ${{ matrix.name }}
+          path: Apocrypha-${{ matrix.name }}.*
   publish:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" *.zip --repo "$GITHUB_REPOSITORY" --title "Apocrypha $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" Apocrypha-* --repo "$GITHUB_REPOSITORY" --title "Apocrypha $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

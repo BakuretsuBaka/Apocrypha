@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 #  This file is part of Apocrypha, a fork of Calibre-Web.
 #  Licensed under the GNU General Public License v3 or later.
-"""Self-update from the project's GitHub releases (macOS app bundle)."""
+"""Self-update from the project's GitHub releases (macOS, Windows and Linux)."""
 
 import hashlib
 import os
@@ -10,7 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import zipfile
 
 import requests
 
@@ -28,8 +30,13 @@ def parse_version(text):
 
 
 def asset_name():
-    arch = "arm64" if platform.machine() == "arm64" else "x86_64"
-    return "Apocrypha-macos-{}.zip".format(arch)
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    arch = "arm64" if arm else "x86_64"
+    if sys.platform == "darwin":
+        return "Apocrypha-macos-{}.zip".format(arch)
+    if os.name == "nt":
+        return "Apocrypha-windows-{}.zip".format(arch)
+    return "Apocrypha-linux-{}.tar.gz".format(arch)
 
 
 def find_update(release, current=VERSION):
@@ -56,51 +63,102 @@ def check():
     return find_update(response.json())
 
 
-def app_bundle():
-    """Path of the running .app, or None when run from source."""
-    if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+def executable_name():
+    return "Apocrypha.exe" if os.name == "nt" else "Apocrypha"
+
+
+def installed_app():
+    """The folder an update replaces, or None if it isn't safe to replace one."""
+    if not getattr(sys, "frozen", False):
         return None
     path = os.path.abspath(sys.executable)
-    while path != os.path.dirname(path):
-        if path.endswith(".app"):
-            return path
-        path = os.path.dirname(path)
+    if sys.platform == "darwin":
+        while path != os.path.dirname(path):
+            if path.endswith(".app"):
+                return path
+            path = os.path.dirname(path)
+        return None
+    folder = os.path.dirname(path)
+    # Only swap a folder holding nothing but the app: if it was unpacked
+    # straight into Downloads, replacing "its folder" would take other files.
+    if set(os.listdir(folder)) <= {executable_name(), "_internal"}:
+        return folder
     return None
 
 
-# Waits for the app to quit, swaps the bundle (restoring the old one if the
-# move fails), then reopens it. Arguments: pid, new bundle, installed bundle.
-SWAP_SCRIPT = """
+# Each waits for the app to quit, swaps the new copy in (restoring the old one
+# if that fails), then reopens it.
+UNIX_SWAP = """
 while kill -0 "$1" 2>/dev/null; do sleep 0.5; done
 rm -rf "$3.old"
 mv "$3" "$3.old" || exit 1
 if mv "$2" "$3"; then rm -rf "$3.old"; else mv "$3.old" "$3"; fi
-open "$3"
+if [ -d "$3/Contents" ]; then open "$3"; else "$3/Apocrypha" >/dev/null 2>&1 & fi
 """
+
+WINDOWS_SWAP = """
+Wait-Process -Id $env:APOCRYPHA_PID -ErrorAction SilentlyContinue
+$old = "$env:APOCRYPHA_APP.old"
+Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue
+try { Move-Item $env:APOCRYPHA_APP $old -ErrorAction Stop } catch { exit 1 }
+try { Move-Item $env:APOCRYPHA_NEW $env:APOCRYPHA_APP -ErrorAction Stop
+      Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
+catch { Move-Item $old $env:APOCRYPHA_APP }
+Start-Process (Join-Path $env:APOCRYPHA_APP "Apocrypha.exe")
+"""
+
+
+def unpack(archive, work):
+    """Extract a release archive and return the new app inside it."""
+    if sys.platform == "darwin":
+        subprocess.run(["ditto", "-x", "-k", archive, work], check=True)
+        return os.path.join(work, "Apocrypha.app")
+    if os.name == "nt":
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(work)
+    else:
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(work, filter="data")
+    return os.path.join(work, "Apocrypha")
+
+
+def swap(new_app, app):
+    """Start the helper that replaces the app once this process exits."""
+    if os.name == "nt":
+        env = dict(os.environ, APOCRYPHA_PID=str(os.getpid()), APOCRYPHA_APP=app, APOCRYPHA_NEW=new_app)
+        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_SWAP],
+                         env=env, cwd=tempfile.gettempdir(),
+                         creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+    else:
+        subprocess.Popen(["/bin/sh", "-c", UNIX_SWAP, "swap", str(os.getpid()), new_app, app],
+                         cwd=tempfile.gettempdir(), start_new_session=True)
 
 
 def install(update):
     """Download and verify the update. It is applied once this process exits."""
-    bundle = app_bundle()
-    if bundle is None:
-        raise RuntimeError("Updates can only be installed into the packaged app.")
-    if not os.access(os.path.dirname(bundle), os.W_OK):
+    app = installed_app()
+    if app is None:
+        raise RuntimeError("Updates need the packaged app in a folder of its own.")
+    parent = os.path.dirname(app)
+    if not os.access(parent, os.W_OK):
         raise RuntimeError("Move Apocrypha to a folder you can write to, then try again.")
-    work = tempfile.mkdtemp(prefix="apocrypha-update-")
-    archive = os.path.join(work, "update.zip")
-    checksum = hashlib.sha256()
-    with requests.get(update["url"], headers=HEADERS, stream=True, timeout=60) as response:
-        response.raise_for_status()
-        with open(archive, "wb") as target:
-            for chunk in response.iter_content(256 * 1024):
-                checksum.update(chunk)
-                target.write(chunk)
-    if checksum.hexdigest() != update["sha256"]:
+    # Next to the app, so the final move never crosses drives.
+    work = tempfile.mkdtemp(prefix=".apocrypha-update-", dir=parent)
+    try:
+        archive = os.path.join(work, "update")
+        checksum = hashlib.sha256()
+        with requests.get(update["url"], headers=HEADERS, stream=True, timeout=60) as response:
+            response.raise_for_status()
+            with open(archive, "wb") as target:
+                for chunk in response.iter_content(256 * 1024):
+                    checksum.update(chunk)
+                    target.write(chunk)
+        if checksum.hexdigest() != update["sha256"]:
+            raise RuntimeError("The download was damaged. Nothing was changed.")
+        new_app = unpack(archive, work)
+        if not os.path.isdir(new_app):
+            raise RuntimeError("The update did not contain the app.")
+    except Exception:
         shutil.rmtree(work, ignore_errors=True)
-        raise RuntimeError("The download was damaged. Nothing was changed.")
-    subprocess.run(["ditto", "-x", "-k", archive, work], check=True)
-    new_bundle = os.path.join(work, "Apocrypha.app")
-    if not os.path.isdir(new_bundle):
-        raise RuntimeError("The update did not contain the app.")
-    subprocess.Popen(["/bin/sh", "-c", SWAP_SCRIPT, "swap", str(os.getpid()), new_bundle, bundle],
-                     start_new_session=True)
+        raise
+    swap(new_app, app)

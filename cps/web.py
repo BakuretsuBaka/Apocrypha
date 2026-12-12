@@ -65,7 +65,7 @@ from .string_helper import strip_whitespaces
 feature_support = {
     'ldap': bool(services.ldap),
     'goodreads': bool(services.goodreads_support),
-    'kobo': bool(services.kobo)
+    'kobo': False
 }
 
 try:
@@ -1308,74 +1308,6 @@ def send_to_ereader(book_id, book_format, convert):
 
 
 # ################################### Login Logout ##################################################################
-
-@web.route('/register', methods=['POST'])
-@limiter.limit("40/day", key_func=get_remote_address)
-@limiter.limit("3/minute", key_func=get_remote_address)
-def register_post():
-    if not config.config_public_reg:
-        abort(404)
-    to_save = request.form.to_dict()
-    if current_user is not None and current_user.is_authenticated:
-        return redirect(url_for('web.index'))
-    if not config.get_mail_server_configured():
-        flash(_("Oops! Email server is not configured, please contact your administrator."), category="error")
-        return render_title_template('register.html', title=_("Register"), page="register")
-    nickname = strip_whitespaces(to_save.get("email", "")) if config.config_register_email else to_save.get('name')
-    if not nickname or not to_save.get("email"):
-        flash(_("Oops! Please complete all fields."), category="error")
-        return render_title_template('register.html', title=_("Register"), page="register")
-    try:
-        nickname = check_username(nickname)
-        email = check_email(to_save.get("email", ""))
-    except Exception as ex:
-        flash(str(ex), category="error")
-        return render_title_template('register.html', title=_("Register"), page="register")
-
-    content = ub.User()
-    if check_valid_domain(email):
-        content.name = nickname
-        content.email = email
-        password = generate_random_password(config.config_password_min_length)
-        content.password = generate_password_hash(password)
-        content.role = config.config_default_role
-        content.locale = config.config_default_locale
-        content.sidebar_view = config.config_default_show
-        content.allowed_tags = config.config_allowed_tags
-        content.denied_tags = config.config_denied_tags
-        content.allowed_column_value = config.config_allowed_column_value
-        content.denied_column_value = config.config_denied_column_value
-        try:
-            ub.session.add(content)
-            ub.session.commit()
-            if feature_support['oauth']:
-                register_user_with_oauth(content)
-            send_registration_mail(strip_whitespaces(to_save.get("email", "")), nickname, password, locale=content.locale)
-        except Exception:
-            ub.session.rollback()
-            flash(_("Oops! An unknown error occurred. Please try again later."), category="error")
-            return render_title_template('register.html', title=_("Register"), page="register")
-    else:
-        flash(_("Oops! Your Email is not allowed."), category="error")
-        log.warning('Registering failed for user "{}" Email: {}'.format(nickname, to_save.get("email","")))
-        return render_title_template('register.html', title=_("Register"), page="register")
-    flash(_("Success! Confirmation Email has been sent."), category="success")
-    return redirect(url_for('web.login'))
-
-
-@web.route('/register', methods=['GET'])
-def register():
-    if not config.config_public_reg:
-        abort(404)
-    if current_user is not None and current_user.is_authenticated:
-        return redirect(url_for('web.index'))
-    if not config.get_mail_server_configured():
-        flash(_("Oops! Email server is not configured, please contact your administrator."), category="error")
-        return render_title_template('register.html', title=_("Register"), page="register")
-    if feature_support['oauth']:
-        register_user_with_oauth()
-    return render_title_template('register.html', config=config, title=_("Register"), page="register")
-
 
 def handle_login_user(user, remember, message, category):
     login_user(user, remember=remember)

@@ -48,25 +48,12 @@ THEMES = (
         "show_home_shortcuts": True,
         "profile_dropdown": True,
         "show_upload_loader": True
-    },
-    {
-        "id": 2,
-        "identifier": "simple",
-        "label": "Simple Theme",
-        "configurable": False,
-        "css_files": (),
-        "js_files": (),
-        "body_class": "",
-        "show_home_shortcuts": False,
-        "profile_dropdown": False,
-        "show_upload_loader": False
     }
 )
 
 THEMES_BY_ID = {theme["id"]: theme for theme in THEMES}
 THEMES_BY_IDENTIFIER = {theme["identifier"]: theme for theme in THEMES}
 DEFAULT_THEME = THEMES_BY_ID[0]
-SIMPLE_THEME_IDENTIFIER = THEMES_BY_ID[2]["identifier"]
 
 
 def get_available_themes():
@@ -95,8 +82,6 @@ def is_valid_theme(theme_id):
 
 
 def get_theme_identifier(theme_id, blueprint_name=None):
-    if blueprint_name == "basic":
-        return SIMPLE_THEME_IDENTIFIER
     return get_theme(theme_id)["identifier"]
 
 

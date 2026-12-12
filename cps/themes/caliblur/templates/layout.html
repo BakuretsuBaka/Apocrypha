@@ -55,7 +55,6 @@
         <div class="navbar-collapse collapse" id="mainNavbar">
           {% if current_user.is_authenticated or g.allow_anonymous %}
           <ul class="nav navbar-nav">
-            {% if simple==true %} <li><a href="{{url_for('basic.index')}}" id="basic"><i class="bi bi-phone"></i><span>{{_('Simple Theme')}}</span></a><li>{% endif %}
           </ul>
           {% endif %}
           <ul class="nav navbar-nav" id="main-nav">
@@ -68,10 +67,8 @@
                     {% endif %}
                     {% if g.allow_registration and not current_user.is_authenticated %}
                     <li><a id="login" href="{{url_for('web.login')}}"><i class="bi bi-box-arrow-in-right"></i> {{_('Login')}}</a></li>
-                    <li><a id="register" href="{{url_for('web.register')}}"><i class="bi bi-person"></i> {{_('Register')}}</a></li>
                     {% endif %}
                     {% if not current_user.is_anonymous %}
-                    <li><a id="logout" href="{{url_for('web.logout', next=(request.path + '?' + request.query_string.decode('utf-8')).rstrip('?'))}}"><i class="bi bi-box-arrow-right"></i> <span class="caliblur-nav-label">{{_('Logout')}}</span></a></li>
                     {% endif %}
                 </ul>
               </li>

@@ -1,6 +1,6 @@
 # Apocrypha
 
-A desktop book library and e-reader for macOS, built on [Calibre-Web](https://github.com/janeczku/calibre-web).
+A desktop book library and e-reader for macOS, Windows and Linux, built on [Calibre-Web](https://github.com/janeczku/calibre-web).
 
 ## Features
 
@@ -15,12 +15,19 @@ A desktop book library and e-reader for macOS, built on [Calibre-Web](https://gi
 
 ## Install
 
-Download the zip for your Mac from [Releases](https://github.com/BakuretsuBaka/Apocrypha/releases)
-(`x86_64` for Intel, `arm64` for Apple Silicon), unzip it and move `Apocrypha.app` to Applications.
-The app is not notarized, so the first launch needs right-click, then **Open**
-(on newer macOS: **System Settings, Privacy & Security, Open Anyway**).
+Download the file for your computer from [Releases](https://github.com/BakuretsuBaka/Apocrypha/releases).
 
-Your library and settings live in `~/Library/Application Support/Apocrypha`.
+- **macOS:** `macos-x86_64` for Intel, `macos-arm64` for Apple Silicon. Unzip and move `Apocrypha.app`
+  to Applications. It is not notarized, so the first launch needs right-click, then **Open**
+  (on newer macOS: **System Settings, Privacy & Security, Open Anyway**).
+- **Windows:** unzip `windows-x86_64` and run `Apocrypha\Apocrypha.exe`. It is not signed, so
+  SmartScreen may ask: **More info, Run anyway**. It needs the WebView2 runtime, which Windows 11 includes.
+- **Linux:** unpack `linux-x86_64` and run `Apocrypha/Apocrypha`.
+
+Keep the `Apocrypha` folder as it is: the updater only replaces a folder that holds nothing else.
+
+Your library and settings live in `~/Library/Application Support/Apocrypha` (macOS),
+`%APPDATA%\\Apocrypha` (Windows) or `~/.local/share/Apocrypha` (Linux).
 
 ## Send to Kindle
 
@@ -40,7 +47,8 @@ python3.12 -m venv .venv
 .venv/bin/pyinstaller --noconfirm Apocrypha.spec # build dist/Apocrypha.app
 ```
 
-Pushing a `vX.Y.Z` tag builds both Mac apps and publishes a release.
+Pushing a `vX.Y.Z` tag builds all four apps, launches each one and publishes a release.
+On Linux, also `pip install "pywebview[qt]"` to run from source.
 
 On Intel Macs `cryptography` is held at 48.x, the last series that ships a build for them.
 

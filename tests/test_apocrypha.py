@@ -20,6 +20,20 @@ def test_update_only_when_newer_and_verifiable():
     assert app_update.find_update(release("v0.2.0", url="https://example.com/x.zip"), "0.1.0") is None
 
 
+@pytest.mark.parametrize("files,safe", [
+    (["Apocrypha", "Apocrypha.exe", "_internal"], False),
+    (["_internal"], True),
+    (["_internal", "holiday.jpg"], False),
+])
+def test_update_never_swaps_a_shared_folder(monkeypatch, tmp_path, files, safe):
+    for name in files + [app_update.executable_name()] if safe else files:
+        (tmp_path / name).touch()
+    monkeypatch.setattr(app_update.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(app_update.sys, "platform", "linux")
+    monkeypatch.setattr(app_update.sys, "executable", str(tmp_path / app_update.executable_name()))
+    assert (app_update.installed_app() is not None) == safe
+
+
 def test_author_cleanup():
     assert sources.clean_author("Shelley, Mary, 1797-1851") == "Mary Shelley"
     assert sources.clean_author("Plato") == "Plato"

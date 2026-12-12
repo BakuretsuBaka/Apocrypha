@@ -502,12 +502,124 @@ class AnnasArchive:
         return "pdf"
 
 
+ZLIB_BASE = "https://z-library.sk"
+
+
+class ZLibrary:
+    name = "Z-Library"
+    id_pattern = re.compile(r"^[A-Za-z0-9]+\.[a-z0-9]+$")
+
+    def __init__(self, base_url=None):
+        self._base = (base_url or ZLIB_BASE).rstrip("/")
+        self._session = requests.Session()
+        self._session.headers.update(HEADERS)
+
+    def _request(self, path, **kwargs):
+        url = self._base + path
+        log.info("Z-Library: GET %s", url)
+        resp = self._session.get(url, timeout=TIMEOUT, **kwargs)
+        if resp.status_code in (403, 503) and (
+            b"Checking your browser" in resp.content[:2048]
+            or b"DDoS" in resp.content[:2048]
+        ):
+            raise ValueError(
+                "Z-Library requires browser verification. "
+                "Open z-library.sk in your browser, then try again."
+            )
+        resp.raise_for_status()
+        return resp
+
+    def search(self, query):
+        words = " ".join(re.findall(r"\w+", query))
+        if not words:
+            return []
+        page = html.fromstring(
+            self._request("/s/" + quote(words)).content
+        )
+        results = []
+        seen = set()
+        for card in page.xpath("//z-bookcard"):
+            dl_path = card.get("download") or ""
+            dl_slug = dl_path.split("/")[-1] if "/" in dl_path else ""
+            if not dl_slug:
+                continue
+            zlib_id = card.get("id", "")
+            if zlib_id in seen:
+                continue
+            seen.add(zlib_id)
+
+            extension = (card.get("extension") or "pdf").lower()
+            book_id = "{}.{}".format(dl_slug, extension)
+
+            cover_src = ""
+            img = card.xpath(".//img/@data-src")
+            if img and img[0] and "cover-not-exists" not in img[0]:
+                cover_src = img[0]
+                if cover_src.startswith("/"):
+                    cover_src = self._base + cover_src
+
+            title = ""
+            title_el = card.xpath('.//*[@slot="title"]')
+            if title_el:
+                title = title_el[0].text_content().strip()
+
+            author = ""
+            author_el = card.xpath('.//*[@slot="author"]')
+            if author_el:
+                author = author_el[0].text_content().strip()
+
+            href = card.get("href") or ""
+            page_url = (self._base + href) if href else ""
+
+            results.append({
+                "id": book_id,
+                "title": html_unescape(title) or "Untitled",
+                "author": html_unescape(author),
+                "year": card.get("year") or "",
+                "cover": cover_src,
+                "page": page_url,
+                "extension": extension,
+                "size": card.get("filesize") or "",
+                "publisher": card.get("publisher") or "",
+                "language": (card.get("language") or "").capitalize(),
+            })
+        return results
+
+    def resolve(self, book_id):
+        slug, extension = book_id.rsplit(".", 1)
+        url = self._base + "/dl/" + slug
+        log.info("Z-Library download: %s (.%s)", url, extension)
+        resp = self._session.head(url, timeout=TIMEOUT, allow_redirects=True)
+        final_url = resp.url
+        if resp.status_code in (403, 503):
+            raise ValueError(
+                "Z-Library requires browser verification. "
+                "Open z-library.sk in your browser, then try again."
+            )
+        if "/login" in final_url:
+            raise ValueError(
+                "Z-Library requires a free account to download books."
+            )
+        ct = resp.headers.get("Content-Type", "")
+        if "text/html" in ct:
+            raise ValueError(
+                "Z-Library requires a free account to download books."
+            )
+        return final_url, extension
+
+    def stream(self, url):
+        resp = self._session.get(url, timeout=TIMEOUT, stream=True)
+        resp.raise_for_status()
+        return resp
+
+
 SOURCES = {
     "standardebooks": StandardEbooks(),
     "gutenberg": Gutenberg(),
     "archive": InternetArchive(),
     "libgen": LibraryGenesis(),
     "annas": AnnasArchive(),
+    "zlib": ZLibrary(),
 }
 
 
@@ -578,7 +690,9 @@ def download(source_id, book_id, target):
     log.info("Streaming from %s (expected .%s)", url, extension)
     size = 0
     first = b""
-    with _get(url, stream=True) as response:
+    stream_fn = getattr(source, "stream", None)
+    ctx = stream_fn(url) if stream_fn else _get(url, stream=True)
+    with ctx as response:
         for chunk in response.iter_content(64 * 1024):
             first = first or chunk[:4]
             size += len(chunk)

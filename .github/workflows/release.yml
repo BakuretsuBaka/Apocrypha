@@ -16,6 +16,7 @@ jobs:
           - { runner: windows-2022, name: windows-x86_64 }
           - { runner: ubuntu-22.04, name: linux-x86_64 }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -37,7 +38,8 @@ jobs:
       - name: Stamp the version from the tag
         if: github.ref_type == 'tag'
         run: echo "VERSION = \"${GITHUB_REF_NAME#v}\"" > version.py
-      - run: python -m pytest tests -q
+      - run: python -u -m pytest tests -v -s -o faulthandler_timeout=120
+        timeout-minutes: 6
       - run: pyinstaller --noconfirm Apocrypha.spec
       - name: Launch the built app
         run: |

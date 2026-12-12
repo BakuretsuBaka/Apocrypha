@@ -3,15 +3,15 @@
 #  Licensed under the GNU General Public License v3 or later.
 """Book sources for the "Find books" page.
 
-Only public-domain and openly licensed books are offered. The client names a
-source and a book id; download URLs are always built here, never taken from
-the request.
+The client names a source and a book id; download URLs are always built here,
+never taken from the request.
 """
 
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from urllib.parse import quote
+from html import unescape as html_unescape
+from urllib.parse import quote, urljoin
 from xml.etree import ElementTree
 
 import requests
@@ -21,6 +21,8 @@ HEADERS = {"User-Agent": "Apocrypha/0.1 (desktop book library)"}
 TIMEOUT = (10, 30)
 MAX_BYTES = 300 * 1024 * 1024
 ATOM = "{http://www.w3.org/2005/Atom}"
+
+LIBGEN_BASE_URL = "https://libgen.li"
 
 
 def _get(url, **kwargs):
@@ -171,10 +173,148 @@ class InternetArchive:
         raise ValueError("No downloadable EPUB or PDF in this item.")
 
 
+class LibraryGenesis:
+    name = "Library Genesis"
+    id_pattern = re.compile(r"^[0-9a-f]{32}$")
+
+    def __init__(self, base_url=None):
+        self._base = (base_url or LIBGEN_BASE_URL).rstrip("/")
+
+    def search(self, query):
+        words = " ".join(re.findall(r"\w+", query))
+        if not words:
+            return []
+        page = html.fromstring(_get(self._base + "/index.php", params={
+            "req": words,
+            "columns[]": ["t", "a", "i"],
+            "objects[]": ["f", "e", "s", "a", "p", "w"],
+            "topics[]": "l",
+            "res": 25,
+            "covers": "on",
+            "gmode": "on",
+            "filesuns": "all",
+        }).content)
+        table = page.xpath('//table[@id="tablelibgen"]')
+        if not table:
+            return []
+        results = []
+        seen = set()
+        for row in table[0].xpath('.//tbody/tr'):
+            cells = row.xpath('td')
+            if len(cells) < 10:
+                continue
+            md5 = self._extract_md5(cells[9])
+            if not md5 or md5 in seen:
+                continue
+            seen.add(md5)
+            cover_src = (cells[0].xpath('.//img/@src') or [""])[0]
+            cover = urljoin(self._base + "/", cover_src) if cover_src else ""
+            title = self._extract_title(cells[1])
+            author = self._clean_authors(cells[2].text_content().strip())
+            publisher = cells[3].text_content().strip()
+            year = cells[4].text_content().strip()
+            language = cells[5].text_content().strip()
+            size = cells[7].text_content().strip()
+            extension = cells[8].text_content().strip().lower()
+            isbn = self._extract_isbn(cells[1])
+            edition_id = (cells[0].xpath('.//a/@href') or [""])[0]
+            edition_id = re.search(r"id=(\d+)", edition_id)
+            detail = ""
+            if edition_id:
+                detail = self._base + "/edition.php?id=" + edition_id.group(1)
+            results.append({
+                "id": md5,
+                "title": title or "Untitled",
+                "author": author,
+                "year": re.match(r"\d{4}", year).group() if re.match(r"\d{4}", year) else "",
+                "cover": cover,
+                "page": detail or self._base + "/ads.php?md5=" + md5,
+                "extension": extension,
+                "size": size,
+                "publisher": publisher,
+                "language": language,
+                "isbn": isbn,
+            })
+        return results
+
+    @staticmethod
+    def _extract_md5(mirror_cell):
+        for href in mirror_cell.xpath('.//a/@href'):
+            match = re.search(r"md5=([0-9a-f]{32})", href)
+            if match:
+                return match.group(1)
+        return None
+
+    @staticmethod
+    def _extract_title(title_cell):
+        links = title_cell.xpath('.//a[starts-with(@href, "edition.php")]')
+        if links:
+            text = links[0].text_content().strip()
+            text = re.sub(r"\s+", " ", text)
+            isbn_part = title_cell.xpath('.//font[@color="green"]')
+            if isbn_part:
+                isbn_text = isbn_part[0].text_content().strip()
+                if text.endswith(isbn_text):
+                    text = text[:-len(isbn_text)].strip()
+            return html_unescape(text)
+        return title_cell.text_content().strip()[:200]
+
+    @staticmethod
+    def _extract_isbn(title_cell):
+        isbn_el = title_cell.xpath('.//font[@color="green"]')
+        if isbn_el:
+            raw = isbn_el[0].text_content().strip()
+            isbns = [s.strip() for s in raw.split(";") if re.match(r"^[\d-]{10,17}$", s.strip())]
+            return "; ".join(isbns)
+        return ""
+
+    @staticmethod
+    def _clean_authors(raw):
+        parts = [a.strip() for a in raw.split(";") if a.strip()]
+        cleaned = []
+        for part in parts:
+            cleaned.append(clean_author(part))
+        return "; ".join(cleaned) if cleaned else ""
+
+    def resolve(self, book_id):
+        ads_page = html.fromstring(
+            _get(self._base + "/ads.php", params={"md5": book_id}).content)
+        get_links = ads_page.xpath('//a[contains(@href, "get.php")]/@href')
+        if not get_links:
+            raise ValueError("Library Genesis did not offer a download link.")
+        get_url = urljoin(self._base + "/", get_links[0])
+        head = requests.head(get_url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
+        head.raise_for_status()
+        final_url = head.url
+        content_type = head.headers.get("Content-Type", "")
+        if "text/html" in content_type:
+            raise ValueError("Library Genesis returned an error page instead of a file.")
+        extension = self._extension_from_headers(head.headers)
+        return final_url, extension
+
+    @staticmethod
+    def _extension_from_headers(headers):
+        disp = headers.get("Content-Disposition", "")
+        fname_match = re.search(r'filename[^;=\n]*=(["\']?)(.+?)\1(?:;|$)', disp)
+        if fname_match:
+            ext_match = re.search(r'\.(\w{2,5})$', fname_match.group(2).strip())
+            if ext_match:
+                return ext_match.group(1).lower()
+        ct = headers.get("Content-Type", "")
+        if "epub" in ct:
+            return "epub"
+        if "pdf" in ct:
+            return "pdf"
+        if "djvu" in ct:
+            return "djvu"
+        return "pdf"
+
+
 SOURCES = {
     "standardebooks": StandardEbooks(),
     "gutenberg": Gutenberg(),
     "archive": InternetArchive(),
+    "libgen": LibraryGenesis(),
 }
 
 
@@ -208,6 +348,14 @@ def search(query, source_ids=None):
             [failed for _, failed in outcomes if failed])
 
 
+MAGIC_BYTES = {
+    "epub": b"PK",
+    "pdf": b"%PDF",
+    "djvu": b"AT&T",
+    "mobi": b"BOOK",
+}
+
+
 def download(source_id, book_id, target):
     """Download a book into the open binary file `target`; return its extension."""
     source = SOURCES.get(source_id)
@@ -223,7 +371,10 @@ def download(source_id, book_id, target):
             if size > MAX_BYTES:
                 raise ValueError("The file is too large.")
             target.write(chunk)
-    if not first.startswith(b"PK" if extension == "epub" else b"%PDF"):
+    expected = MAGIC_BYTES.get(extension)
+    if expected and not first.startswith(expected):
         raise ValueError("{} did not return a book file.".format(source.name))
+    if not expected and first.lstrip()[:5].startswith(b"<"):
+        raise ValueError("{} returned an HTML page instead of a file.".format(source.name))
     target.flush()
     return extension

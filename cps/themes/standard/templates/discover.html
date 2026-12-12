@@ -10,7 +10,7 @@
 {% endblock %}
 {% block body %}
 <h2>{{_('Find books')}}</h2>
-<p class="text-muted">{{_('Public-domain and openly licensed books. To add files you already have, use Upload.')}}</p>
+<p class="text-muted">{{_('Search external sources for books. To add files you already have, use Upload.')}}</p>
 <form class="discover-form mb-4" method="get" action="{{ url_for('discover.index') }}">
   <div class="d-flex gap-2 mb-2">
     <input class="form-control" type="search" name="q" value="{{ query }}" placeholder="{{_('Title or author')}}" required autofocus>
@@ -28,7 +28,7 @@
     <img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy">
     <a href="{{ book.page }}" target="_blank" rel="noopener noreferrer"><strong>{{ book.title }}</strong></a>
     <span>{{ book.author }}</span>
-    <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}</small>
+    <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}{% if book.get('extension') %} · {{ book.extension|upper }}{% endif %}{% if book.get('size') %} · {{ book.size }}{% endif %}</small>
     <form method="post" action="{{ url_for('discover.add') }}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='{{_('Adding...')}}';">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source" value="{{ book.source }}">

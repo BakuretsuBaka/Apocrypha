@@ -11,7 +11,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from html import unescape as html_unescape
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlparse
 from xml.etree import ElementTree
 
 import requests
@@ -188,16 +188,19 @@ class LibraryGenesis:
         self._base = self._mirrors[0]
 
     def _get_mirror(self, path, **kwargs):
-        """Try each mirror in order; remember the one that works."""
+        """Try each mirror; start with the last one that worked."""
+        order = [self._base] + [m for m in self._mirrors if m != self._base]
         last_exc = None
-        for base in self._mirrors:
+        for base in order:
             try:
                 resp = _get(base + path, **kwargs)
+                if b"Welcome to nginx" in resp.content[:512]:
+                    continue
                 self._base = base
                 return resp
             except requests.RequestException as exc:
                 last_exc = exc
-        raise last_exc
+        raise last_exc or requests.ConnectionError("No reachable mirror.")
 
     def search(self, query):
         words = " ".join(re.findall(r"\w+", query))
@@ -227,6 +230,10 @@ class LibraryGenesis:
                 continue
             seen.add(md5)
             cover_src = (cells[0].xpath('.//img/@src') or [""])[0]
+            cover_path = ""
+            if cover_src:
+                full = urljoin(self._base + "/", cover_src)
+                cover_path = "libgen:" + urlparse(full).path.lstrip("/")
             title = self._extract_title(cells[1])
             author = self._clean_authors(cells[2].text_content().strip())
             publisher = cells[3].text_content().strip()
@@ -246,7 +253,7 @@ class LibraryGenesis:
                 "author": author,
                 "year": re.match(r"\d{4}", year).group() if re.match(r"\d{4}", year) else "",
                 "cover": "",
-                "cover_path": "libgen/" + cover_src.lstrip("/") if cover_src else "",
+                "cover_path": cover_path,
                 "page": detail or self._base + "/ads.php?md5=" + md5,
                 "extension": extension,
                 "size": size,
@@ -349,13 +356,17 @@ def fetch_cover(path):
     """Fetch a cover image by its cover_path; return (bytes, mime type)."""
     if not path:
         raise ValueError("No cover path.")
-    if path.startswith("libgen/"):
-        relative = path[len("libgen/"):]
-        if not re.match(r"^[A-Za-z0-9_./-]+\.(jpg|png|gif|webp)$", relative):
+    if path.startswith("libgen:"):
+        relative = path[len("libgen:"):]
+        if not re.match(r"^[A-Za-z0-9_./-]+$", relative) or ".." in relative:
             raise ValueError("Unknown cover.")
         libgen = SOURCES.get("libgen")
-        response = libgen._get_mirror("/" + relative)
-        ct = response.headers.get("Content-Type", "image/jpeg")
+        url = libgen._base + "/" + relative
+        response = requests.get(url, headers=HEADERS, timeout=(5, 10))
+        response.raise_for_status()
+        ct = response.headers.get("Content-Type", "")
+        if not ct.startswith("image/"):
+            raise ValueError("Not an image.")
         return response.content, ct
     return standard_ebooks_cover(path)
 

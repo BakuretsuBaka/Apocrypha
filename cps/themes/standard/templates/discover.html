@@ -25,7 +25,7 @@
 <div class="discover-results">
   {% for book in results %}
   <div class="discover-book">
-    <img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy">
+    <img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
     <a href="{{ book.page }}" target="_blank" rel="noopener noreferrer"><strong>{{ book.title }}</strong></a>
     <span>{{ book.author }}</span>
     <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}{% if book.get('extension') %} · {{ book.extension|upper }}{% endif %}{% if book.get('size') %} · {{ book.size }}{% endif %}</small>

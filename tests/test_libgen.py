@@ -58,12 +58,17 @@ def _parse_fixture(filename="libgen_search.html"):
         author = lg._clean_authors(cells[2].text_content().strip())
         year_text = cells[4].text_content().strip()
         year_match = re.match(r"\d{4}", year_text)
+        from urllib.parse import urljoin, urlparse
+        cover_path = ""
+        if cover_src:
+            full = urljoin("https://libgen.test/", cover_src)
+            cover_path = "libgen:" + urlparse(full).path.lstrip("/")
         results.append({
             "id": md5,
             "title": title or "Untitled",
             "author": author,
             "year": year_match.group() if year_match else "",
-            "cover_path": "libgen/" + cover_src.lstrip("/") if cover_src else "",
+            "cover_path": cover_path,
             "extension": cells[8].text_content().strip().lower(),
             "size": cells[7].text_content().strip(),
             "publisher": cells[3].text_content().strip(),
@@ -118,7 +123,7 @@ def test_parse_missing_metadata():
 def test_parse_cover_path():
     results = _parse_fixture()
     assert "aa11bb22cc33dd44ee55ff6677889900_small.jpg" in results[0]["cover_path"]
-    assert results[0]["cover_path"].startswith("libgen/")
+    assert results[0]["cover_path"].startswith("libgen:")
 
 
 def test_deduplication():

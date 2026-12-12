@@ -29,7 +29,7 @@
     <a href="{{ book.page }}" target="_blank" rel="noopener noreferrer"><strong>{{ book.title }}</strong></a>
     <span>{{ book.author }}</span>
     <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}{% if book.get('extension') %} · {{ book.extension|upper }}{% endif %}{% if book.get('size') %} · {{ book.size }}{% endif %}</small>
-    <form method="post" action="{{ url_for('discover.add') }}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='{{_('Adding...')}}';">
+    <form method="post" action="{{ url_for('discover.add') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source" value="{{ book.source }}">
       <input type="hidden" name="id" value="{{ book.id }}">
@@ -41,4 +41,34 @@
   </div>
   {% endfor %}
 </div>
+<script>
+document.addEventListener('submit', function(e) {
+  var form = e.target;
+  if (form.action.indexOf('/discover/add') === -1) return;
+  e.preventDefault();
+  var btn = form.querySelector('button');
+  btn.disabled = true;
+  btn.textContent = 'Adding…';
+  fetch(form.action, {
+    method: 'POST',
+    body: new FormData(form),
+    redirect: 'follow'
+  }).then(function(r) { return r.text(); }).then(function(html) {
+    var d = document.createElement('div');
+    d.innerHTML = html;
+    var flash = d.querySelector('.alert');
+    if (flash) {
+      btn.textContent = flash.textContent.trim();
+      btn.classList.replace('btn-primary', flash.classList.contains('alert-danger') || flash.classList.contains('alert-warning') ? 'btn-danger' : 'btn-success');
+    } else {
+      btn.textContent = 'Added!';
+      btn.classList.replace('btn-primary', 'btn-success');
+    }
+  }).catch(function() {
+    btn.textContent = 'Failed';
+    btn.classList.replace('btn-primary', 'btn-danger');
+    btn.disabled = false;
+  });
+});
+</script>
 {% endblock %}

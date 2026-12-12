@@ -14,8 +14,12 @@ from html import unescape as html_unescape
 from urllib.parse import quote, urljoin, urlparse
 from xml.etree import ElementTree
 
+import logging
+
 import requests
 from lxml import html
+
+log = logging.getLogger("cps.discover_sources")
 
 HEADERS = {"User-Agent": "Apocrypha/0.2 (desktop book library)"}
 TIMEOUT = (10, 30)
@@ -31,8 +35,8 @@ LIBGEN_MIRRORS = [
 ]
 
 
-def _get(url, **kwargs):
-    response = requests.get(url, headers=HEADERS, timeout=TIMEOUT, **kwargs)
+def _get(url, timeout=TIMEOUT, **kwargs):
+    response = requests.get(url, headers=HEADERS, timeout=timeout, **kwargs)
     response.raise_for_status()
     return response
 
@@ -187,18 +191,23 @@ class LibraryGenesis:
         self._mirrors = [m.rstrip("/") for m in (mirrors or LIBGEN_MIRRORS)]
         self._base = self._mirrors[0]
 
-    def _get_mirror(self, path, **kwargs):
+    def _get_mirror(self, path, timeout=TIMEOUT, **kwargs):
         """Try each mirror; start with the last one that worked."""
         order = [self._base] + [m for m in self._mirrors if m != self._base]
         last_exc = None
         for base in order:
+            url = base + path
             try:
-                resp = _get(base + path, **kwargs)
+                log.info("Trying %s", url)
+                resp = _get(url, timeout=timeout, **kwargs)
                 if b"Welcome to nginx" in resp.content[:512]:
+                    log.info("Skipping %s (nginx stub)", base)
                     continue
                 self._base = base
+                log.info("Mirror OK: %s", base)
                 return resp
             except requests.RequestException as exc:
+                log.info("Mirror failed: %s (%s)", base, exc)
                 last_exc = exc
         raise last_exc or requests.ConnectionError("No reachable mirror.")
 
@@ -303,15 +312,19 @@ class LibraryGenesis:
         return "; ".join(cleaned) if cleaned else ""
 
     def resolve(self, book_id):
+        log.info("Resolving LibGen MD5: %s", book_id)
         ads_page = html.fromstring(
             self._get_mirror("/ads.php", params={"md5": book_id}).content)
         get_links = ads_page.xpath('//a[contains(@href, "get.php")]/@href')
         if not get_links:
+            log.warning("No get.php link found on ads page for %s", book_id)
             raise ValueError("Library Genesis did not offer a download link.")
         get_url = urljoin(self._base + "/", get_links[0])
-        head = requests.head(get_url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
+        log.info("Following download link: %s", get_url)
+        head = requests.head(get_url, headers=HEADERS, timeout=(5, 15), allow_redirects=True)
         head.raise_for_status()
         final_url = head.url
+        log.info("Final download URL: %s", final_url)
         content_type = head.headers.get("Content-Type", "")
         if "text/html" in content_type:
             raise ValueError("Library Genesis returned an error page instead of a file.")
@@ -361,11 +374,11 @@ def fetch_cover(path):
         if not re.match(r"^[A-Za-z0-9_./-]+$", relative) or ".." in relative:
             raise ValueError("Unknown cover.")
         libgen = SOURCES.get("libgen")
-        url = libgen._base + "/" + relative
-        response = requests.get(url, headers=HEADERS, timeout=(5, 10))
-        response.raise_for_status()
+        log.info("Fetching cover: /%s", relative)
+        response = libgen._get_mirror("/" + relative, timeout=(3, 5))
         ct = response.headers.get("Content-Type", "")
         if not ct.startswith("image/"):
+            log.info("Cover response is not an image: %s", ct)
             raise ValueError("Not an image.")
         return response.content, ct
     return standard_ebooks_cover(path)
@@ -406,7 +419,9 @@ def download(source_id, book_id, target):
     source = SOURCES.get(source_id)
     if source is None or not source.id_pattern.match(book_id or "") or ".." in book_id:
         raise ValueError("Unknown book.")
+    log.info("Downloading %s/%s", source_id, book_id)
     url, extension = source.resolve(book_id)
+    log.info("Streaming from %s (expected .%s)", url, extension)
     size = 0
     first = b""
     with _get(url, stream=True) as response:
@@ -416,6 +431,7 @@ def download(source_id, book_id, target):
             if size > MAX_BYTES:
                 raise ValueError("The file is too large.")
             target.write(chunk)
+    log.info("Downloaded %d bytes", size)
     expected = MAGIC_BYTES.get(extension)
     if expected and not first.startswith(expected):
         raise ValueError("{} did not return a book file.".format(source.name))

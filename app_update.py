@@ -134,8 +134,12 @@ def swap(new_app, app):
                          cwd=tempfile.gettempdir(), start_new_session=True)
 
 
-def install(update):
-    """Download and verify the update. It is applied once this process exits."""
+def install(update, progress=lambda message, percent=None: None):
+    """Download and verify the update. It is applied once this process exits.
+
+    `progress(message, percent)` is told what is happening; percent is None
+    when there's no telling how long a step takes.
+    """
     app = installed_app()
     if app is None:
         raise RuntimeError("Updates need the packaged app in a folder of its own.")
@@ -149,10 +153,19 @@ def install(update):
         checksum = hashlib.sha256()
         with requests.get(update["url"], headers=HEADERS, stream=True, timeout=60) as response:
             response.raise_for_status()
+            total = int(response.headers.get("Content-Length") or 0)
+            done, shown = 0, -1
+            progress("Downloading", 0 if total else None)
             with open(archive, "wb") as target:
                 for chunk in response.iter_content(256 * 1024):
                     checksum.update(chunk)
                     target.write(chunk)
+                    done += len(chunk)
+                    percent = min(100, done * 100 // total) if total else None
+                    if percent is not None and percent != shown:
+                        progress("Downloading", percent)
+                        shown = percent
+        progress("Installing")
         if checksum.hexdigest() != update["sha256"]:
             raise RuntimeError("The download was damaged. Nothing was changed.")
         new_app = unpack(archive, work)
@@ -161,4 +174,5 @@ def install(update):
     except Exception:
         shutil.rmtree(work, ignore_errors=True)
         raise
+    progress("Restarting")
     swap(new_app, app)

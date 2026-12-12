@@ -8,6 +8,7 @@ The window process starts this same program again with --server, which runs
 Calibre-Web on 127.0.0.1 only, then shows it in a native web view.
 """
 
+import json
 import os
 import secrets
 import shutil
@@ -152,10 +153,42 @@ if (location.pathname.indexOf('/read/') === 0 && !document.getElementById('apocr
 """
 
 
+# A full-window cover, so the app visibly works and can't be used mid-update.
+PROGRESS_SCREEN = """
+(function (message, percent) {
+  var box = document.getElementById('apocrypha-update');
+  if (message === null) { if (box) box.remove(); return; }
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'apocrypha-update';
+    box.setAttribute('role', 'status');
+    box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;'
+      + 'align-items:center;justify-content:center;gap:16px;background:#141019;color:#fff;font:16px sans-serif';
+    box.innerHTML = '<div></div><progress max="100" style="width:320px;height:12px;accent-color:#8b5cf6"></progress>'
+      + '<small style="opacity:.7">Apocrypha will close and reopen by itself.</small>';
+    document.body.appendChild(box);
+  }
+  box.firstChild.textContent = message + ' update' + (percent === null ? '\u2026' : ' \u2013 ' + percent + '%');
+  var bar = box.querySelector('progress');
+  if (percent === null) bar.removeAttribute('value'); else bar.value = percent;
+})(ARGUMENTS);
+"""
+
+update_lock = threading.Lock()
+
+
+def show_progress(window, message, percent=None):
+    arguments = "{}, {}".format(json.dumps(message), json.dumps(percent))
+    window.evaluate_js(PROGRESS_SCREEN.replace("ARGUMENTS", arguments))
+
+
 def check_for_updates(window, quiet):
     """Offer a newer release. With `quiet`, say nothing unless there is one."""
     import app_update
 
+    update = None
+    if not update_lock.acquire(blocking=False):
+        return  # already checking or installing
     try:
         update = app_update.check()
         if not update:
@@ -164,11 +197,15 @@ def check_for_updates(window, quiet):
             return
         if app_update.installed_app() and window.create_confirmation_dialog(
                 APP_NAME, "Version {} is available. Install it and restart?".format(update["version"])):
-            app_update.install(update)
+            app_update.install(update, lambda *step: show_progress(window, *step))
             window.destroy()
     except Exception as e:  # an updater problem must never take the app down
-        if not quiet:
+        show_progress(window, None)
+        # A failed install was asked for, so report it even after a quiet check.
+        if not quiet or update:
             window.create_confirmation_dialog(APP_NAME, "Could not update: {}".format(e))
+    finally:
+        update_lock.release()
 
 
 def show_window():

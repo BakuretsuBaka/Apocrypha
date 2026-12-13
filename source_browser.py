@@ -59,6 +59,7 @@ class _View:
         self.result = {}
         self.mirror_index = 0
         self.on_closing = None
+        self.cookie_export_disabled = False
 
 
 class SourceBrowser:
@@ -83,6 +84,8 @@ class SourceBrowser:
         self._stop.set()
         for view in list(self._views.values()):
             try:
+                view.result = {"error": "The app was closed."}
+                view.done.set()
                 view.window.events.closing -= view.on_closing
                 view.window.destroy()
             except Exception:
@@ -241,6 +244,33 @@ class SourceBrowser:
             threading.Thread(target=view.window.hide, daemon=True).start()
         return False
 
+    def _cookies(self, view):
+        if view.cookie_export_disabled:
+            return []
+        done = threading.Event()
+        result = []
+
+        def read():
+            try:
+                for jar in view.window.get_cookies():
+                    for morsel in jar.values():
+                        result.append({"name": morsel.key, "value": morsel.value,
+                                       "domain": morsel["domain"], "path": morsel["path"],
+                                       "secure": bool(morsel["secure"])})
+            except Exception as exc:
+                log.warning("Source cookie export unavailable (%s)", type(exc).__name__)
+            finally:
+                done.set()
+
+        threading.Thread(target=read, daemon=True).start()
+        if not done.wait(2):
+            # A native cookie callback can fail without waking its caller.
+            # Never let optional export block the verified-browser handoff.
+            view.cookie_export_disabled = True
+            log.warning("Source cookie export timed out; retaining browser context")
+            return []
+        return result
+
     def _capture(self, view):
         try:
             with view.lock:
@@ -252,17 +282,7 @@ class SourceBrowser:
                     raise ValueError("No working mirror was found. The source is unavailable.")
                 if problem:
                     raise ValueError("Finish verification or sign-in before closing the source window.")
-                cookies = []
-                try:
-                    for jar in view.window.get_cookies():
-                        for morsel in jar.values():
-                            cookies.append({"name": morsel.key, "value": morsel.value,
-                                            "domain": morsel["domain"], "path": morsel["path"],
-                                            "secure": bool(morsel["secure"])})
-                except Exception as exc:
-                    # Some WKWebView versions cannot enumerate cookies. Search
-                    # still works because it stays in the verified browser.
-                    log.warning("Source cookie export unavailable (%s)", type(exc).__name__)
+                cookies = self._cookies(view)
                 parsed = urlparse(snapshot["url"])
                 query = view.info["query"]
                 payload = {"base": "{}://{}".format(parsed.scheme, parsed.netloc),

@@ -485,7 +485,7 @@ class AnnasArchive(BrowserSource):
         page = self._search_page(words, "/search", params={"q": words})
         # The site puts some result cards in HTML comments for lazy loading.
         for comment in page.xpath("//comment()"):
-            if "js-aarecord-list-outer" in (comment.text or ""):
+            if re.search(r"/md5/[0-9a-f]{32}", comment.text or ""):
                 for fragment in html.fragments_fromstring(comment.text):
                     if not isinstance(fragment, str):
                         comment.addprevious(fragment)

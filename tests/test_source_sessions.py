@@ -214,3 +214,15 @@ def test_cover_fetch_does_not_navigate_connected_browser():
         assert ds.fetch_cover('libgen:covers/book.jpg') == (b'jpeg', 'image/jpeg')
     get.assert_called_once()
     source._browser_request.assert_not_called()
+
+
+def test_annas_lazy_cards_without_repeated_outer_wrapper():
+    source = ds.AnnasArchive(base_url='https://annas.test')
+    document = (ROOT / 'tests/fixtures/annas_search.html').read_bytes()
+    document = document.replace(b'class="js-aarecord-list-outer"', b'class="record"')
+    # Remove nested fixture comments before putting rows in one lazy comment.
+    import re
+    document = re.sub(rb'<!--.*?-->', b'', document, flags=re.S)
+    document = b'<div class="js-aarecord-list-outer"><!--' + document + b'--></div>'
+    with patch.object(source._session, 'get', return_value=response(document)):
+        assert len(source.search('plato')) == 3

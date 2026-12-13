@@ -59,9 +59,10 @@ def source_session(source_id):
         elif source_id == "zlib":
             path = "/s/" + quote(query, safe="")
         else:
-            path = "/index.php?" + urlencode({"req": query, "covers": "on", "gmode": "on", "res": 25,
-                                               "columns[]": ["t", "a", "i"], "objects[]": ["f", "e", "s", "a", "p", "w"],
-                                               "topics[]": "l", "filesuns": "all"}, doseq=True)
+            candidates = source.connection_urls(query)
+            if not candidates:
+                return jsonify(error="No LibGen mirror returned a catalogue. Try again later."), 503
+            return jsonify(url=candidates[0], candidates=candidates, query=query, mirrors=source._mirrors)
         candidates = [base] + [m for m in source._mirrors if m != base]
         return jsonify(url=base + path, mirrors=source._mirrors, query=query,
                        candidates=[m + path for m in candidates])

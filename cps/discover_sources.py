@@ -8,12 +8,14 @@ never taken from the request.
 """
 
 import re
+import hashlib
+import zipfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from html import unescape as html_unescape
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse, urlencode
 from xml.etree import ElementTree
 
 import logging
@@ -113,7 +115,10 @@ class BrowserSource:
             snapshot = self._browser_search
             if snapshot and snapshot[0] == query and time.monotonic() - snapshot[1] < 120:
                 return html.fromstring(snapshot[2])
-        return html.fromstring(self._request(path, **kwargs).content)
+        response = self._request(path, **kwargs)
+        if self._browser_request is not None:
+            return html.fromstring(response.content.decode("utf-8"))
+        return html.fromstring(response.content)
 
     def connect_browser(self, base, cookies, user_agent, query="", document=""):
         """Accept only this provider's cookies, from the authenticated desktop IPC."""
@@ -333,11 +338,9 @@ class LibraryGenesis(BrowserSource):
         """Use one cookie session for listings, covers, and file resolution."""
         return self._request(path, timeout=timeout, **kwargs)
 
-    def search(self, query):
-        words = " ".join(re.findall(r"\w+", query))
-        if not words:
-            return []
-        page = self._search_page(words, "/index.php", params={
+    @staticmethod
+    def search_params(words):
+        return {
             "req": words,
             "columns[]": ["t", "a", "i"],
             "objects[]": ["f", "e", "s", "a", "p", "w"],
@@ -346,7 +349,33 @@ class LibraryGenesis(BrowserSource):
             "covers": "on",
             "gmode": "on",
             "filesuns": "all",
-        })
+        }
+
+    def connection_urls(self, words):
+        # Probe the exact URL the webview will load. Some mirrors serve the
+        # nginx landing page for one query-string layout and books for another.
+        path = "/index.php?" + urlencode(self.search_params(words), doseq=True)
+        bases = [self._base] + [m for m in self._mirrors if m != self._base]
+
+        def probe(base):
+            try:
+                response = requests.get(base + path, headers=HEADERS, timeout=(6, 15))
+                _check_page(response)
+                page = html.fromstring(response.content)
+                if page.xpath('//table[@id="tablelibgen"] | //form[.//*[@name="req"]]'):
+                    return base + path
+            except (requests.RequestException, ValueError, etree.ParserError):
+                pass
+            return None
+
+        with ThreadPoolExecutor(max_workers=len(bases)) as pool:
+            return [url for url in pool.map(probe, bases) if url]
+
+    def search(self, query):
+        words = " ".join(re.findall(r"\w+", query))
+        if not words:
+            return []
+        page = self._search_page(words, "/index.php", params=self.search_params(words))
         table = page.xpath('//table[@id="tablelibgen"]')
         if not table:
             return []
@@ -573,6 +602,9 @@ class AnnasArchive(BrowserSource):
         return language, extension, size, year
 
     def resolve(self, book_id):
+        return next(self.download_links(book_id))
+
+    def download_links(self, book_id):
         log.info("Resolving Anna's Archive MD5: %s", book_id)
         detail = html.fromstring(self._request("/md5/" + book_id).content)
         # Server indexes and path components vary by record. Follow the links
@@ -588,6 +620,7 @@ class AnnasArchive(BrowserSource):
         if not paths:
             raise ValueError("Anna's Archive did not provide a download link for this book.")
         last_exc = None
+        offered = set()
         for path in paths:
             try:
                 resp = self._request(path)
@@ -601,11 +634,15 @@ class AnnasArchive(BrowserSource):
                         and "annas-archive" not in (urlparse(href).hostname or "")
                     ):
                         ext = self._extension_from_url(href)
-                        return href, ext
+                        if href not in offered:
+                            offered.add(href)
+                            yield href, ext
             except (requests.RequestException, ValueError) as exc:
                 log.info("Anna's Archive download server failed: %s", failure_reason(exc))
                 last_exc = exc
                 continue
+        if offered:
+            return
         if last_exc:
             raise last_exc
         raise ValueError(
@@ -789,24 +826,58 @@ def download(source_id, book_id, target):
     if source is None or not source.id_pattern.fullmatch(book_id or "") or ".." in book_id:
         raise ValueError("Unknown book.")
     log.info("Downloading %s/%s", source_id, book_id)
-    url, extension = source.resolve(book_id)
-    log.info("Streaming book file (expected .%s)", extension)
-    size = 0
-    first = b""
+    if isinstance(source, AnnasArchive):
+        candidates = source.download_links(book_id)
+    else:
+        candidates = [source.resolve(book_id)]
+    last_error = None
+    for url, extension in candidates:
+        target.seek(0)
+        target.truncate()
+        try:
+            return _receive_book(source, book_id, url, extension, target)
+        except (ValueError, requests.RequestException) as exc:
+            last_error = exc
+    raise last_error or ValueError("The source offered no downloadable file.")
+
+
+def _receive_book(source, book_id, url, extension, target):
     stream_fn = getattr(source, "stream", None)
     ctx = stream_fn(url) if stream_fn else _get(url, stream=True)
+    checksum = hashlib.md5() if isinstance(source, AnnasArchive) else None
     with ctx as response:
+        content_type = response.headers.get("Content-Type", "").lower()
+        if "text/html" in content_type or "application/xhtml" in content_type:
+            raise ValueError("The source returned a web page. Open the book listing to check download availability.")
         for chunk in response.iter_content(64 * 1024):
-            first = first or chunk[:4]
-            size += len(chunk)
-            if size > MAX_BYTES:
+            if target.tell() + len(chunk) > MAX_BYTES:
                 raise ValueError("The file is too large.")
+            if checksum is not None:
+                checksum.update(chunk)
             target.write(chunk)
-    log.info("Downloaded %d bytes", size)
-    expected = MAGIC_BYTES.get(extension)
-    if expected and not first.startswith(expected):
-        raise ValueError("{} did not return a book file.".format(source.name))
-    if not expected and first.lstrip()[:5].startswith(b"<"):
-        raise ValueError("{} returned an HTML page instead of a file.".format(source.name))
+    if not target.tell():
+        raise ValueError("The source returned an empty file.")
     target.flush()
+    target.seek(0)
+    prefix = target.read(1024)
+    if prefix.lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith((b"<!doctype html", b"<html", b"<head", b"<body")):
+        raise ValueError("The source returned a web page. Open the book listing to check download availability.")
+    if checksum is not None and checksum.hexdigest() != book_id:
+        raise ValueError("The downloaded file does not match the selected edition.")
+    # Signed links can omit the real suffix or end in a script name.
+    if b"%PDF-" in prefix[:1024]:
+        return "pdf"
+    if prefix.startswith(b"AT&TFORM"):
+        return "djvu"
+    if prefix[60:68] in (b"BOOKMOBI", b"TEXtREAd"):
+        return "azw3" if extension == "azw3" else "mobi"
+    if prefix.startswith(b"PK"):
+        try:
+            with zipfile.ZipFile(target) as archive:
+                if "META-INF/container.xml" in archive.namelist():
+                    return "epub"
+        except zipfile.BadZipFile:
+            raise ValueError("The source returned an incomplete archive.")
+    if extension in MAGIC_BYTES:
+        raise ValueError("{} did not return a valid {} file.".format(source.name, extension.upper()))
     return extension

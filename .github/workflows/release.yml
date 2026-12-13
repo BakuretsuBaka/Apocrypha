@@ -44,6 +44,8 @@ jobs:
           faulthandler.dump_traceback_later(150, exit=True);
           sys.exit(pytest.main(['tests', '-v', '-s']))"
         timeout-minutes: 6
+      - name: Verify book import into a temporary library
+        run: python tests/source_import_smoke.py
       - name: Native source-session integration
         run: |
           if [ "$RUNNER_OS" = Linux ]; then

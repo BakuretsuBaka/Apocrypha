@@ -7,7 +7,7 @@ import tempfile
 import os
 
 import requests
-from flask import Blueprint, abort, flash, make_response, redirect, request, url_for
+from flask import Blueprint, abort, flash, make_response, jsonify, redirect, request, url_for
 from flask_babel import gettext as _
 from markupsafe import Markup
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -54,12 +54,12 @@ def _add_to_library(path, extension, title, author):
     book_id = book.id
     error = helper.update_dir_structure(book_id, config.get_book_path(), authors[0],
                                         meta.file_path, title_dir + meta.extension.lower())
+    if error:
+        raise OSError(error)
     move_coverfile(meta, book)
     if changed:
         calibre_db.set_metadata_dirty(book_id)
     calibre_db.session.commit()
-    if error:
-        flash(error, category="error")
     helper.add_book_to_thumbnail_cache(book_id)
     return book_id
 
@@ -85,22 +85,31 @@ def add():
     title = request.form.get("title", "").strip()[:300] or "Untitled"
     author = request.form.get("author", "").strip()[:300]
     back = url_for("discover.index", q=request.form.get("q", ""))
-    try:
-        with tempfile.NamedTemporaryFile(dir=get_temp_dir()) as target:
-            extension = discover_sources.download(request.form.get("source"),
-                                                  request.form.get("id"), target)
-            book_id = _add_to_library(target.name, extension, title, author)
-    except ValueError as e:
-        flash(str(e), category="error")
-        return redirect(back)
-    except requests.RequestException as e:
-        log.warning("Download failed: %s", e)
-        flash(_("Download failed: %(error)s", error=e), category="error")
-        return redirect(back)
-    except (OSError, OperationalError, IntegrityError, StaleDataError) as e:
+    wants_json = request.accept_mimetypes.best == "application/json"
+
+    def failure(message):
         calibre_db.session.rollback()
-        log.error_or_exception("Import failed: {}".format(e))
-        flash(_("Could not add the book: %(error)s", error=e), category="error")
+        if wants_json:
+            return jsonify(error=message), 422
+        flash(message, category="error")
         return redirect(back)
+
+    try:
+        with tempfile.TemporaryDirectory(dir=get_temp_dir()) as directory:
+            path = os.path.join(directory, "book")
+            with open(path, "w+b") as target:
+                extension = discover_sources.download(request.form.get("source"),
+                                                      request.form.get("id"), target)
+            book_id = _add_to_library(path, extension, title, author)
+    except requests.RequestException as exc:
+        return failure(discover_sources.failure_reason(exc))
+    except ValueError as exc:
+        return failure(str(exc))
+    except (OSError, OperationalError, IntegrityError, StaleDataError) as exc:
+        log.error_or_exception("Import failed ({})".format(type(exc).__name__))
+        return failure(_("Could not save this book in the library."))
+    location = url_for("web.show_book", book_id=book_id)
+    if wants_json:
+        return jsonify(book_id=book_id, location=location), 201
     flash(_("Added to your library: %(title)s", title=title), category="success")
-    return redirect(url_for("web.show_book", book_id=book_id))
+    return redirect(location)

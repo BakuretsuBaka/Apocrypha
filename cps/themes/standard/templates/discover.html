@@ -86,21 +86,20 @@ document.addEventListener('submit', function(e) {
   fetch(form.action, {
     method: 'POST',
     body: new FormData(form),
-    redirect: 'follow'
-  }).then(function(r) { return r.text(); }).then(function(html) {
-    var d = document.createElement('div');
-    d.innerHTML = html;
-    var flash = d.querySelector('.alert');
-    if (flash) {
-      btn.textContent = flash.textContent.trim();
-      btn.classList.replace('btn-primary', flash.classList.contains('alert-danger') || flash.classList.contains('alert-warning') ? 'btn-danger' : 'btn-success');
-    } else {
-      btn.textContent = 'Added!';
-      btn.classList.replace('btn-primary', 'btn-success');
-    }
-  }).catch(function() {
-    btn.textContent = 'Failed';
-    btn.classList.replace('btn-primary', 'btn-danger');
+    headers: {'Accept': 'application/json'}
+  }).then(async function(r) {
+    var result = await r.json();
+    if (!r.ok || !result.book_id) throw new Error(result.error || 'Could not add this book.');
+    var link = document.createElement('a');
+    link.href = result.location;
+    link.textContent = 'View in library';
+    btn.replaceWith(link);
+  }).catch(function(error) {
+    var message = form.querySelector('[role=status]') || document.createElement('span');
+    message.setAttribute('role', 'status');
+    message.textContent = error.message || 'Could not add this book.';
+    form.appendChild(message);
+    btn.textContent = 'Retry';
     btn.disabled = false;
   });
 });

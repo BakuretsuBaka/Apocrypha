@@ -28,46 +28,40 @@ def test_api_refuses_external_main_window():
         assert 'error' in api.connect_source('annas', 'plato')
 
 
-def test_closing_captures_on_worker_and_only_sends_session_to_local_server():
-    api = SourceBrowser(1234, 'test-secret')
-    api._window = Mock()
-    api._window.get_current_url.return_value = 'http://127.0.0.1:1234/discover?q=plato'
+def test_closing_keeps_browser_alive_when_cookie_export_fails():
+    from source_browser import _View
     info = {'url': 'https://zlib.test/s/plato', 'mirrors': ['https://zlib.test'], 'query': 'plato'}
-    native_window = Mock()
-    native_window.get_current_url.return_value = info['url']
-    native_window.get_cookies.return_value = [SimpleCookie('session=secret; Domain=zlib.test; Path=/; Secure')]
-    native_window.evaluate_js.side_effect = lambda script: '<html>Search results</html>' if 'outerHTML' in script else 'NativeBrowser/1'
-    from webview.event import Event
-    native_window.events.closing = Event(native_window, True)
-    native_window.events.closed = Event(native_window)
-    caller_thread = threading.get_ident()
-    capture_threads = []
-    post = Mock()
-    post.return_value.__enter__ = Mock(return_value=Mock())
-    post.return_value.__exit__ = Mock(return_value=False)
-    def capture(*args, **kwargs):
-        capture_threads.append(threading.get_ident())
-        return post(*args, **kwargs)
-    get = Mock()
-    get.return_value.__enter__ = Mock(return_value=Mock(json=lambda: info))
-    get.return_value.__exit__ = Mock(return_value=False)
-    def create_window(*args, **kwargs):
-        def close_when_ready():
-            # Simulate the GUI dispatching close after its handler was installed.
-            for _ in range(1000):
-                if len(native_window.events.closing):
-                    assert native_window.events.closing.set() is True
-                    return
-                threading.Event().wait(.001)
-            pytest.fail('Close handler was never installed')
-        threading.Thread(target=close_when_ready, daemon=True).start()
-        return native_window
-    with patch('source_browser.requests.get', get), patch('source_browser.requests.post', capture):
-        with patch('webview.create_window', create_window):
-            assert api.connect_source('zlib', 'plato') == {'connected': True}
-    assert capture_threads[0] != caller_thread
-    assert post.call_args.args[0] == 'http://127.0.0.1:1234/desktop-source/zlib'
-    assert post.call_args.kwargs['headers'] == {'X-Apocrypha-Token': 'test-secret'}
-    payload = post.call_args.kwargs['json']
-    assert payload['cookies'][0]['name'] == 'session'
-    assert payload['document'] == '<html>Search results</html>'
+    api = SourceBrowser(1234, 'test-secret')
+    view = _View('zlib', info)
+    view.window = Mock()
+    view.window.get_cookies.side_effect = RuntimeError('WKWebView cookie API unavailable')
+    snapshot = {'url': info['url'], 'title': 'Books', 'document': '<html>Search results</html>',
+                'ready': 'complete', 'user_agent': 'NativeBrowser/1', 'count': 4}
+    with patch.object(api, '_snapshot', return_value=snapshot), patch.object(api, '_post') as post:
+        api._capture(view)
+    assert view.result == {'connected': True}
+    assert view.connecting is False
+    assert post.call_args.args[0] == '/desktop-source/zlib'
+    payload = post.call_args.args[1]
+    assert payload['browser_transport'] is True
+    assert payload['cookies'] == []
+    view.window.hide.assert_called_once()
+    view.window.destroy.assert_not_called()
+
+
+def test_stale_mirror_switches_to_next_candidate():
+    from source_browser import _View
+    info = {'url': 'https://bad.test/s/plato', 'mirrors': ['https://bad.test', 'https://good.test'],
+            'candidates': ['https://bad.test/s/plato', 'https://good.test/s/plato'], 'query': 'plato'}
+    api = SourceBrowser(1234, 'test-secret')
+    view = _View('zlib', info)
+    view.window = Mock()
+    view.window.evaluate_js.return_value = {'title': 'Welcome to nginx!', 'url': info['url']}
+    api._skip_placeholder(view)
+    view.window.load_url.assert_called_once_with('https://good.test/s/plato')
+
+
+def test_verified_results_with_protection_scripts_are_valid():
+    from source_browser import page_problem
+    assert page_problem({'title': 'Book search', 'url': 'https://zlib.test/s/plato',
+                         'document': '<script src="diamwall.js"></script>'}) is None

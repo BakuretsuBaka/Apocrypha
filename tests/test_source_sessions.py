@@ -182,3 +182,25 @@ def test_empty_provider_document_is_a_failure_not_uncaught_server_error():
 def test_book_id_must_match_entire_string():
     with pytest.raises(ValueError, match='Unknown book'):
         ds.download('zlib', 'abc.pdf\n', io.BytesIO())
+
+
+def test_annas_one_outer_wrapper_can_hold_multiple_records():
+    source = ds.AnnasArchive(base_url='https://annas.test')
+    document = (ROOT / 'tests/fixtures/annas_search.html').read_bytes()
+    document = document.replace(b'class="js-aarecord-list-outer"', b'class="record"')
+    document = b'<div class="js-aarecord-list-outer">' + document + b'</div>'
+    with patch.object(source._session, 'get', return_value=response(document)):
+        books = source.search('plato')
+    assert len(books) == 3
+    assert books[0]['title'] == 'Introduction to Testing'
+    assert books[1]['title'] == 'Advanced & Modern Testing'
+    assert books[0]['author'] == 'Jane Smith'
+    assert books[1]['author'] == 'Bob Jones; Alice Chen'
+
+
+def test_verified_catalogue_can_keep_protection_scripts():
+    source = ds.ZLibrary(base_url='https://zlib.test')
+    document = (ROOT / 'tests/fixtures/zlib_search.html').read_bytes()
+    document = document.replace(b'<html>', b'<html><head><title>Book search</title><script src="diamwall.js"></script></head>')
+    with patch.object(source._session, 'get', return_value=response(document)):
+        assert len(source.search('plato')) == 4

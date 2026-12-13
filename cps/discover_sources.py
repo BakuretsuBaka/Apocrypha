@@ -40,9 +40,13 @@ LIBGEN_MIRRORS = [
 def _check_page(response):
     """Some mirrors return HTTP 200 for a challenge or an unconfigured host."""
     sample = response.content[:16384].lower()
-    if any(marker in sample for marker in (
-            b"<title>ddos-guard", b"checking your browser", b"verifying your browser",
-            b"diamwall", b"cf-chl-", b"just a moment...", b"ddos protection by")):
+    # Protection scripts may remain on a successfully verified catalogue page.
+    # Match the interstitial title, not a script name somewhere in its HTML.
+    title_match = re.search(rb"<title[^>]*>(.*?)</title>", sample, re.S)
+    title = title_match.group(1) if title_match else sample
+    if any(marker in title for marker in (
+            b"ddos-guard", b"checking your browser", b"verifying your browser",
+            b"diamwall", b"just a moment", b"ddos protection by")):
         raise ValueError("The source requires browser verification. Use Connect source in the desktop app.")
     if b"welcome to nginx" in sample:
         raise ValueError("The mirror is serving an nginx placeholder instead of its catalogue.")
@@ -73,11 +77,17 @@ class BrowserSource:
         self._session.headers.update(HEADERS)
         self._lock = threading.RLock()
         self._browser_search = None
+        self._browser_request = None
+        self._failed_mirrors = set()
 
     def _request(self, path, **kwargs):
         # A session's cookie jar and selected mirror must move together.
         timeout = kwargs.pop("timeout", (4, 10))
         with self._lock:
+            if self._browser_request is not None:
+                response = self._browser_request(self._base + path, params=kwargs.get("params"))
+                _check_page(response)
+                return response
             last_exc = None
             verification_exc = None
             for base in [self._base] + [m for m in self._mirrors if m != self._base]:
@@ -86,12 +96,15 @@ class BrowserSource:
                     _check_page(resp)
                     self._base = base
                     self._connect_base = base
+                    self._failed_mirrors.discard(base)
                     return resp
                 except (requests.RequestException, ValueError) as exc:
                     log.warning("%s mirror %s: %s", self.name, base, failure_reason(exc))
                     if isinstance(exc, ValueError) and "verification" in str(exc).lower():
                         verification_exc = exc
                         self._connect_base = base
+                    else:
+                        self._failed_mirrors.add(base)
                     last_exc = exc
             raise verification_exc or last_exc
 
@@ -128,7 +141,7 @@ class BrowserSource:
                 self._session.headers["User-Agent"] = user_agent
             self._browser_search = None
             if query and document:
-                if len(document.encode("utf-8")) > 5 * 1024 * 1024:
+                if len(document.encode("utf-8")) > 16 * 1024 * 1024:
                     raise ValueError("Source page is too large.")
                 class Page:
                     content = document.encode("utf-8")
@@ -478,26 +491,29 @@ class AnnasArchive(BrowserSource):
                         comment.addprevious(fragment)
         results = []
         seen = set()
-        for item in page.xpath(
-            '//div[contains(@class, "js-aarecord-list-outer")]'
-        ):
-            md5_links = item.xpath('.//a[contains(@href, "/md5/")]/@href')
-            if not md5_links:
-                continue
-            md5_match = re.search(r"/md5/([0-9a-f]{32})", md5_links[0])
+        # A list-outer wrapper can contain the entire result list, not one
+        # record. Anchor each row at its title and stop before another MD5.
+        for title_link in page.xpath('//a[contains(@class, "js-vim-focus") and contains(@href, "/md5/")]'):
+            md5_match = re.search(r"/md5/([0-9a-f]{32})", title_link.get("href", ""))
             if not md5_match:
                 continue
             md5 = md5_match.group(1)
             if md5 in seen:
                 continue
             seen.add(md5)
+            item = title_link
+            for ancestor in title_link.iterancestors():
+                if ancestor.tag in ("body", "html"):
+                    break
+                ids = {match.group(1) for href in ancestor.xpath('.//a/@href')
+                       for match in [re.search(r"/md5/([0-9a-f]{32})", href)] if match}
+                if len(ids) > 1:
+                    break
+                item = ancestor
 
             cover = (item.xpath('.//img/@data-src | .//img/@src') or [""])[0]
             cover = urljoin(self._base + "/", cover) if cover else ""
-            title_els = item.xpath(
-                './/a[contains(@class, "js-vim-focus")]'
-            )
-            title = title_els[0].text_content().strip() if title_els else ""
+            title = title_link.text_content().strip()
 
             author = ""
             publisher = ""

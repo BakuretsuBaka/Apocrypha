@@ -52,3 +52,17 @@ def test_native_ipc_refuses_other_domains_and_unknown_sources(client):
     headers = {'X-Apocrypha-Token': 'launch-secret'}
     assert browser.post('/desktop-source/zlib', headers=headers, json={'base': 'https://other.test'}).status_code == 400
     assert browser.get('/desktop-source/unknown', headers=headers).status_code == 404
+
+
+def test_jobs_endpoint_requires_launch_secret(client):
+    browser, _ = client
+    assert browser.get('/desktop-source/jobs').status_code == 403
+    assert browser.post('/desktop-source/jobs', json={}).status_code == 403
+
+
+def test_native_connection_enables_browser_transport(client):
+    browser, source = client
+    result = browser.post('/desktop-source/zlib', headers={'X-Apocrypha-Token': 'launch-secret'},
+                          json={'base': 'https://zlib.test', 'browser_transport': True})
+    assert result.status_code == 200
+    assert callable(source._browser_request)

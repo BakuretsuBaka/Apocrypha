@@ -44,6 +44,14 @@ jobs:
           faulthandler.dump_traceback_later(150, exit=True);
           sys.exit(pytest.main(['tests', '-v', '-s']))"
         timeout-minutes: 6
+      - name: Native source-session integration
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a python tests/source_browser_smoke.py
+          else
+            python tests/source_browser_smoke.py
+          fi
+        timeout-minutes: 3
       - run: pyinstaller --noconfirm Apocrypha.spec
       - name: Launch the built app
         run: |

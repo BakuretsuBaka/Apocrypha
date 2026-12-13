@@ -246,9 +246,11 @@ class WebServer(object):
         if os.name == 'nt' and sys.version_info > (3, 7):
             import asyncio
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        container = None
         try:
             # Max Buffersize set to 200MB
-            http_server = HTTPServer(MyWSGIContainer(self.app),
+            container = MyWSGIContainer(self.app)
+            http_server = HTTPServer(container,
                                      max_buffer_size=209700000,
                                      ssl_options=self.ssl_args)
 
@@ -286,6 +288,8 @@ class WebServer(object):
             # wait for stop signal
             self.wsgiserver.close(True)
         finally:
+            if container is not None:
+                container.shutdown()
             if self.unix_socket_file:
                 os.remove(self.unix_socket_file)
                 self.unix_socket_file = None

@@ -27,12 +27,27 @@ from tornado.log import access_log
 from typing import List, Tuple, Optional, Callable, Any, Dict, Text
 from types import TracebackType
 import typing
+import os
+from concurrent.futures import ThreadPoolExecutor
 
 if typing.TYPE_CHECKING:
     from typing import Type  # noqa: F401
     from wsgiref.types import WSGIApplication as WSGIAppType  # noqa: F4
 
 class MyWSGIContainer(WSGIContainer):
+
+    def __init__(self, application, executor=None):
+        # A desktop catalogue request can wait for its native browser. The
+        # private browser IPC must remain serviceable during that request.
+        self._desktop_executor = None
+        if executor is None and os.environ.get("APOCRYPHA_DESKTOP"):
+            self._desktop_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="desktop-http")
+            executor = self._desktop_executor
+        super().__init__(application, executor=executor)
+
+    def shutdown(self):
+        if self._desktop_executor is not None:
+            self._desktop_executor.shutdown(wait=False)
 
     def __call__(self, request: httputil.HTTPServerRequest) -> None:
         if tornado.version_info < (6, 3, 0, -99):

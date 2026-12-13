@@ -37,3 +37,11 @@ These observations describe this execution environment at audit time, not univer
 ## Remaining verification and limits
 
 The native GUI was simulated in tests; it was not run on macOS, Windows, or Linux with a real webview. Verification/sign-in and authenticated downloads must still be checked in the packaged desktop app. Site downtime and verification requirements cannot be removed by a parser patch. If a browser-bound verification cookie does not work in Requests, a later blocked query requires connecting that source again; the short-lived search snapshot covers the query opened in the source window. Web-server-only installs do not have the native connection flow.
+
+## Follow-up: persistent native browsing
+
+The initial cookie-copy approach did not establish a working persistent connection. Cookie enumeration can fail on a platform, browser verification can be bound to the browser context, and later queries previously returned to Requests. A valid results page could also be misclassified because its protection-script name remained in the document.
+
+Connected source searches and HTML detail lookups now stay in a retained native webview. Closing the connection window hides it, and authenticated local IPC carries subsequent page requests and responses. Failed cookie export no longer prevents search handoff. The desktop Tornado adapter services requests concurrently so a search waiting for its webview does not block the IPC needed to complete it. Native snapshots wait for hydrated result cards, and connection windows rotate past nginx placeholder mirrors. Anna’s Archive records are parsed individually even when one list wrapper contains several books.
+
+Validation: 148 unit tests pass. A real Qt webview test using local fixtures and the actual Tornado adapter verifies mirror fallback, failed cookie export, a first search, a second query through the library HTTP server, and a book-detail lookup. The release workflow also runs this native test on both macOS architectures and Windows. These fixture tests do not establish that an external source is available or that its file-download endpoint accepts a session.

@@ -243,6 +243,7 @@ def show_window():
             width=1200, height=800, min_size=(800, 600), text_select=True,
             js_api=source_browser)
         source_browser._window = window
+        window.events.closed += source_browser._shutdown
         window.events.loaded += lambda: window.evaluate_js(PAGE_FIXES)
         menu = [Menu("Updates", [MenuAction("Check for Updates", lambda: check_for_updates(window, False))])]
         # Linux builds bundle Qt; macOS and Windows use the system web view.

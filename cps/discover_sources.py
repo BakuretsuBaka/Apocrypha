@@ -734,7 +734,13 @@ def fetch_cover(path):
             raise ValueError("Unknown cover.")
         libgen = SOURCES.get("libgen")
         log.info("Fetching cover: /%s", relative)
-        response = libgen._get_mirror("/" + relative, timeout=(3, 5))
+        # Images must not navigate the retained catalogue webview. A separate
+        # request also prevents a grid of covers from occupying the browser's
+        # per-source navigation lock while a search is waiting for native IPC.
+        response = requests.get(libgen._base + "/" + relative,
+                                headers=dict(libgen._session.headers),
+                                cookies=libgen._session.cookies.copy(), timeout=(3, 5))
+        response.raise_for_status()
         ct = response.headers.get("Content-Type", "")
         if not ct.startswith("image/"):
             log.info("Cover response is not an image: %s", ct)

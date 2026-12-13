@@ -204,3 +204,13 @@ def test_verified_catalogue_can_keep_protection_scripts():
     document = document.replace(b'<html>', b'<html><head><title>Book search</title><script src="diamwall.js"></script></head>')
     with patch.object(source._session, 'get', return_value=response(document)):
         assert len(source.search('plato')) == 4
+
+
+def test_cover_fetch_does_not_navigate_connected_browser():
+    source = ds.LibraryGenesis(mirrors=['https://libgen.test'])
+    source._browser_request = Mock(side_effect=AssertionError('Image cannot navigate browser'))
+    image = response(b'jpeg', headers={'Content-Type': 'image/jpeg'})
+    with patch.object(ds, 'SOURCES', {'libgen': source}), patch.object(ds.requests, 'get', return_value=image) as get:
+        assert ds.fetch_cover('libgen:covers/book.jpg') == (b'jpeg', 'image/jpeg')
+    get.assert_called_once()
+    source._browser_request.assert_not_called()

@@ -65,3 +65,17 @@ def test_verified_results_with_protection_scripts_are_valid():
     from source_browser import page_problem
     assert page_problem({'title': 'Book search', 'url': 'https://zlib.test/s/plato',
                          'document': '<script src="diamwall.js"></script>'}) is None
+
+
+def test_close_hides_window_even_when_capture_fails():
+    from source_browser import _View
+    api = SourceBrowser(1234, 'test-secret')
+    view = _View('libgen', {})
+    view.window = Mock()
+    def fail(_):
+        view.window.hide.assert_called_once()
+        raise ValueError('Mirror unavailable')
+    with patch.object(api, '_snapshot', side_effect=fail):
+        assert api._on_closing(view) is False
+        assert view.done.wait(2)
+    assert view.result == {'error': 'Mirror unavailable'}

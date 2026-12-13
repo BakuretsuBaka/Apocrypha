@@ -316,3 +316,17 @@ def test_magic_bytes_pdf():
 
 def test_magic_bytes_djvu():
     assert MAGIC_BYTES["djvu"] == b"AT&T"
+
+
+def test_connection_urls_probe_exact_catalogue(monkeypatch):
+    from unittest.mock import Mock
+    from urllib.parse import urlparse, parse_qs
+    lg = LibraryGenesis(['https://dead.test', 'https://other.test'])
+    def get(url, **kwargs):
+        params = parse_qs(urlparse(url).query)
+        assert params['columns[]'] == ['t', 'a', 'i']
+        data = _fixture('libgen_search.html') if url.startswith('https://other.test') else b'<h1>Welcome to nginx!</h1>'
+        return Mock(content=data)
+    monkeypatch.setattr(ds.requests, 'get', get)
+    urls = lg.connection_urls('plato')
+    assert len(urls) == 1 and urls[0].startswith('https://other.test/')

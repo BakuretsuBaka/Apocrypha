@@ -194,7 +194,9 @@ class SourceBrowser:
         import webview
 
         path = "/desktop-source/" + source_id
-        with self._ipc.get(self._origin + path, params={"q": query}, headers=self._headers, timeout=10) as response:
+        with self._ipc.get(self._origin + path, params={"q": query}, headers=self._headers, timeout=25) as response:
+            if response.status_code == 503 and source_id == "libgen":
+                return {"error": "No LibGen mirror returned a catalogue. Try again later."}
             response.raise_for_status()
             info = response.json()
         view = self._views.get(source_id)
@@ -203,10 +205,11 @@ class SourceBrowser:
             self._views[source_id] = view
             view.window = webview.create_window(
                 "Connect source — finish verification or sign-in, then close this window",
-                info["url"], width=1000, height=750, text_select=True)
+                html="<html><title>Connecting</title></html>", width=1000, height=750, text_select=True)
             view.on_closing = lambda: self._on_closing(view)
             view.window.events.closing += view.on_closing
             view.window.events.loaded += lambda: self._skip_placeholder(view)
+            view.window.load_url(info["url"])
         else:
             view.info = info
             view.connecting = True
@@ -231,6 +234,11 @@ class SourceBrowser:
                 view.mirror_index += 1
                 if view.mirror_index < len(candidates):
                     view.window.load_url(candidates[view.mirror_index])
+                else:
+                    view.window.hide()
+                    view.result = {"error": "No working mirror was found. Try again later."}
+                    view.connecting = False
+                    view.done.set()
         except Exception as exc:
             log.warning("Source mirror check failed (%s)", type(exc).__name__)
 
@@ -273,6 +281,7 @@ class SourceBrowser:
 
     def _capture(self, view):
         try:
+            view.window.hide()
             with view.lock:
                 snapshot = self._snapshot(view)
                 if not self._approved(view, snapshot["url"]):
@@ -292,7 +301,6 @@ class SourceBrowser:
             self._post("/desktop-source/" + view.source_id, payload)
             view.result = {"connected": True}
             view.connecting = False
-            view.window.hide()
         except ValueError as exc:
             view.result = {"error": str(exc)}
         except Exception as exc:

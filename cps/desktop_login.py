@@ -5,14 +5,52 @@
 
 import hmac
 import os
+import re
 
-from flask import Blueprint, abort, redirect, request, url_for
+from flask import Blueprint, abort, jsonify, redirect, request, url_for
+from urllib.parse import quote, urlencode
 
-from . import logger, ub
+from . import csrf, discover_sources, logger, ub
 from .cw_login import login_user
 
 desktop = Blueprint("desktop", __name__)
 log = logger.create()
+
+
+@desktop.route("/desktop-source/<source_id>", methods=["GET", "POST"])
+@csrf.exempt
+def source_session(source_id):
+    # This is IPC from the native process, not a browser-accessible cookie API.
+    expected = os.environ.get("APOCRYPHA_TOKEN", "")
+    given = request.headers.get("X-Apocrypha-Token", "")
+    if (not os.environ.get("APOCRYPHA_DESKTOP") or not expected
+            or not hmac.compare_digest(given.encode(), expected.encode())):
+        abort(403)
+    source = discover_sources.SOURCES.get(source_id)
+    if not isinstance(source, discover_sources.BrowserSource):
+        abort(404)
+    if request.method == "GET":
+        query = " ".join(re.findall(r"\w+", request.args.get("q", "")[:200]))
+        base = source._connect_base
+        if source_id == "annas":
+            path = "/search?" + urlencode({"q": query})
+        elif source_id == "zlib":
+            path = "/s/" + quote(query, safe="")
+        else:
+            path = "/index.php?" + urlencode({"req": query, "covers": "on", "gmode": "on", "res": 25})
+        return jsonify(url=base + path, mirrors=source._mirrors, query=query)
+    if request.content_length is None or request.content_length > 6 * 1024 * 1024:
+        abort(413)
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(400)
+    try:
+        source.connect_browser(data["base"], data.get("cookies", []),
+                               data.get("user_agent", ""), data.get("query", ""),
+                               data.get("document", ""))
+    except (ValueError, KeyError, TypeError) as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(connected=True)
 
 
 @desktop.route("/desktop-login")

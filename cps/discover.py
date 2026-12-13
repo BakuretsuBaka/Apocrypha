@@ -4,6 +4,7 @@
 """The "Find books" page: search the sources and add a book to the library."""
 
 import tempfile
+import os
 
 import requests
 from flask import Blueprint, abort, flash, make_response, redirect, request, url_for
@@ -29,9 +30,11 @@ log = logger.create()
 def index():
     query = request.args.get("q", "").strip()[:200]
     chosen = request.args.getlist("source") or list(discover_sources.SOURCES)
-    results, failed = discover_sources.search(query, chosen) if query else ([], [])
+    errors = {}
+    results, failed = discover_sources.search(query, chosen, errors=errors) if query else ([], [])
     return render_title_template("discover.html", title=_("Find books"), page="discover",
                                  query=query, chosen=chosen, results=results, failed=failed,
+                                 errors=errors, desktop_mode=bool(os.environ.get("APOCRYPHA_DESKTOP")),
                                  sources=discover_sources.SOURCES)
 
 

@@ -8,6 +8,8 @@ never taken from the request.
 """
 
 import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from html import unescape as html_unescape
@@ -17,7 +19,7 @@ from xml.etree import ElementTree
 import logging
 
 import requests
-from lxml import html
+from lxml import etree, html
 
 log = logging.getLogger("cps.discover_sources")
 
@@ -33,6 +35,130 @@ LIBGEN_MIRRORS = [
     "https://libgen.gl",
     "https://libgen.li",
 ]
+
+
+def _check_page(response):
+    """Some mirrors return HTTP 200 for a challenge or an unconfigured host."""
+    sample = response.content[:16384].lower()
+    if any(marker in sample for marker in (
+            b"<title>ddos-guard", b"checking your browser", b"verifying your browser",
+            b"diamwall", b"cf-chl-", b"just a moment...", b"ddos protection by")):
+        raise ValueError("The source requires browser verification. Use Connect source in the desktop app.")
+    if b"welcome to nginx" in sample:
+        raise ValueError("The mirror is serving an nginx placeholder instead of its catalogue.")
+    response.raise_for_status()
+
+
+def failure_reason(exc):
+    """Keep credentials and signed download URLs out of the UI and logs."""
+    if isinstance(exc, requests.Timeout):
+        return "The source timed out."
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        return "The source returned HTTP {}.".format(exc.response.status_code)
+    if isinstance(exc, requests.RequestException):
+        return "Could not connect to the source."
+    if isinstance(exc, etree.ParserError):
+        return "The source returned an empty or invalid page."
+    return str(exc)
+
+
+class BrowserSource:
+    """A provider session, optionally connected to its native desktop browser."""
+
+    def _init_session(self, mirrors):
+        self._mirrors = [m.rstrip("/") for m in mirrors]
+        self._base = self._mirrors[0]
+        self._connect_base = self._base
+        self._session = requests.Session()
+        self._session.headers.update(HEADERS)
+        self._lock = threading.RLock()
+        self._browser_search = None
+
+    def _request(self, path, **kwargs):
+        # A session's cookie jar and selected mirror must move together.
+        timeout = kwargs.pop("timeout", (4, 10))
+        with self._lock:
+            last_exc = None
+            verification_exc = None
+            for base in [self._base] + [m for m in self._mirrors if m != self._base]:
+                try:
+                    resp = self._session.get(base + path, timeout=timeout, **kwargs)
+                    _check_page(resp)
+                    self._base = base
+                    self._connect_base = base
+                    return resp
+                except (requests.RequestException, ValueError) as exc:
+                    log.warning("%s mirror %s: %s", self.name, base, failure_reason(exc))
+                    if isinstance(exc, ValueError) and "verification" in str(exc).lower():
+                        verification_exc = exc
+                        self._connect_base = base
+                    last_exc = exc
+            raise verification_exc or last_exc
+
+    def _search_page(self, query, path, **kwargs):
+        with self._lock:
+            snapshot = self._browser_search
+            if snapshot and snapshot[0] == query and time.monotonic() - snapshot[1] < 120:
+                return html.fromstring(snapshot[2])
+        return html.fromstring(self._request(path, **kwargs).content)
+
+    def connect_browser(self, base, cookies, user_agent, query="", document=""):
+        """Accept only this provider's cookies, from the authenticated desktop IPC."""
+        if base not in self._mirrors:
+            raise ValueError("Unknown source domain.")
+        if (not isinstance(cookies, list) or not all(isinstance(c, dict) for c in cookies)
+                or not all(isinstance(value, str) for value in (user_agent, query, document))):
+            raise ValueError("Invalid source session.")
+        host = urlparse(base).hostname
+        with self._lock:
+            self._base = base
+            self._connect_base = base
+            self._session.cookies.clear()
+            for cookie in cookies:
+                domain = cookie.get("domain", "").lstrip(".") or host
+                if host != domain and not host.endswith("." + domain):
+                    continue
+                # Do not accept cookies scoped to a public suffix such as .sk.
+                if "." not in domain:
+                    continue
+                self._session.cookies.set(cookie["name"], cookie["value"], domain=domain,
+                                          path=cookie.get("path") or "/",
+                                          secure=bool(cookie.get("secure", True)))
+            if user_agent:
+                self._session.headers["User-Agent"] = user_agent
+            self._browser_search = None
+            if query and document:
+                if len(document.encode("utf-8")) > 5 * 1024 * 1024:
+                    raise ValueError("Source page is too large.")
+                class Page:
+                    content = document.encode("utf-8")
+                    def raise_for_status(self):
+                        pass
+                _check_page(Page())
+                self._browser_search = (query, time.monotonic(), document)
+
+    def stream(self, url):
+        with self._lock:
+            resp = self._session.get(url, timeout=TIMEOUT, stream=True)
+            try:
+                resp.raise_for_status()
+            except requests.RequestException:
+                resp.close()
+                raise
+            return resp
+
+    def _download_headers(self, url):
+        """Use the provider's cookies and cope with servers that reject HEAD."""
+        with self._lock:
+            resp = self._session.head(url, timeout=TIMEOUT, allow_redirects=True)
+            if resp.status_code in (405, 501):
+                resp.close()
+                resp = self._session.get(url, timeout=TIMEOUT, stream=True)
+            try:
+                resp.raise_for_status()
+                return resp.url, dict(resp.headers)
+            finally:
+                resp.close()
 
 
 def _get(url, timeout=TIMEOUT, **kwargs):
@@ -183,39 +309,22 @@ class InternetArchive:
         raise ValueError("No downloadable EPUB or PDF in this item.")
 
 
-class LibraryGenesis:
+class LibraryGenesis(BrowserSource):
     name = "Library Genesis"
     id_pattern = re.compile(r"^[0-9a-f]{32}$")
 
     def __init__(self, mirrors=None):
-        self._mirrors = [m.rstrip("/") for m in (mirrors or LIBGEN_MIRRORS)]
-        self._base = self._mirrors[0]
+        self._init_session(mirrors or LIBGEN_MIRRORS)
 
     def _get_mirror(self, path, timeout=TIMEOUT, **kwargs):
-        """Try each mirror; start with the last one that worked."""
-        order = [self._base] + [m for m in self._mirrors if m != self._base]
-        last_exc = None
-        for base in order:
-            url = base + path
-            try:
-                log.info("Trying %s", url)
-                resp = _get(url, timeout=timeout, **kwargs)
-                if b"Welcome to nginx" in resp.content[:512]:
-                    log.info("Skipping %s (nginx stub)", base)
-                    continue
-                self._base = base
-                log.info("Mirror OK: %s", base)
-                return resp
-            except requests.RequestException as exc:
-                log.info("Mirror failed: %s (%s)", base, exc)
-                last_exc = exc
-        raise last_exc or requests.ConnectionError("No reachable mirror.")
+        """Use one cookie session for listings, covers, and file resolution."""
+        return self._request(path, timeout=timeout, **kwargs)
 
     def search(self, query):
         words = " ".join(re.findall(r"\w+", query))
         if not words:
             return []
-        page = html.fromstring(self._get_mirror("/index.php", params={
+        page = self._search_page(words, "/index.php", params={
             "req": words,
             "columns[]": ["t", "a", "i"],
             "objects[]": ["f", "e", "s", "a", "p", "w"],
@@ -224,13 +333,13 @@ class LibraryGenesis:
             "covers": "on",
             "gmode": "on",
             "filesuns": "all",
-        }).content)
+        })
         table = page.xpath('//table[@id="tablelibgen"]')
         if not table:
             return []
         results = []
         seen = set()
-        for row in table[0].xpath('.//tbody/tr'):
+        for row in table[0].xpath(".//tr[td]"):
             cells = row.xpath('td')
             if len(cells) < 10:
                 continue
@@ -238,7 +347,7 @@ class LibraryGenesis:
             if not md5 or md5 in seen:
                 continue
             seen.add(md5)
-            cover_src = (cells[0].xpath('.//img/@src') or [""])[0]
+            cover_src = (cells[0].xpath('.//img/@data-src | .//img/@src') or [""])[0]
             cover_path = ""
             if cover_src:
                 full = urljoin(self._base + "/", cover_src)
@@ -275,9 +384,9 @@ class LibraryGenesis:
     @staticmethod
     def _extract_md5(mirror_cell):
         for href in mirror_cell.xpath('.//a/@href'):
-            match = re.search(r"md5=([0-9a-f]{32})", href)
+            match = re.search(r"md5=([0-9a-f]{32})", href, re.I)
             if match:
-                return match.group(1)
+                return match.group(1).lower()
         return None
 
     @staticmethod
@@ -320,15 +429,12 @@ class LibraryGenesis:
             log.warning("No get.php link found on ads page for %s", book_id)
             raise ValueError("Library Genesis did not offer a download link.")
         get_url = urljoin(self._base + "/", get_links[0])
-        log.info("Following download link: %s", get_url)
-        head = requests.head(get_url, headers=HEADERS, timeout=(5, 15), allow_redirects=True)
-        head.raise_for_status()
-        final_url = head.url
-        log.info("Final download URL: %s", final_url)
-        content_type = head.headers.get("Content-Type", "")
+        log.info("Following Library Genesis download link")
+        final_url, headers = self._download_headers(get_url)
+        content_type = headers.get("Content-Type", "").lower()
         if "text/html" in content_type:
             raise ValueError("Library Genesis returned an error page instead of a file.")
-        extension = self._extension_from_headers(head.headers)
+        extension = self._extension_from_headers(headers)
         return final_url, extension
 
     @staticmethod
@@ -352,37 +458,24 @@ class LibraryGenesis:
 ANNAS_ARCHIVE_BASE = "https://annas-archive.gl"
 
 
-class AnnasArchive:
+class AnnasArchive(BrowserSource):
     name = "Anna's Archive"
     id_pattern = re.compile(r"^[0-9a-f]{32}$")
 
     def __init__(self, base_url=None):
-        self._base = (base_url or ANNAS_ARCHIVE_BASE).rstrip("/")
-        self._session = requests.Session()
-        self._session.headers.update(HEADERS)
-
-    def _request(self, path, **kwargs):
-        url = self._base + path
-        log.info("Anna's Archive: GET %s", url)
-        resp = self._session.get(url, timeout=TIMEOUT, **kwargs)
-        if resp.status_code == 403 and (
-            b"DDoS" in resp.content[:2048]
-            or b"Checking your browser" in resp.content[:2048]
-        ):
-            raise ValueError(
-                "Anna's Archive requires browser verification. "
-                "Open annas-archive.gl in your browser, then try again."
-            )
-        resp.raise_for_status()
-        return resp
+        self._init_session([base_url or ANNAS_ARCHIVE_BASE])
 
     def search(self, query):
         words = " ".join(re.findall(r"\w+", query))
         if not words:
             return []
-        page = html.fromstring(
-            self._request("/search", params={"q": words}).content
-        )
+        page = self._search_page(words, "/search", params={"q": words})
+        # The site puts some result cards in HTML comments for lazy loading.
+        for comment in page.xpath("//comment()"):
+            if "js-aarecord-list-outer" in (comment.text or ""):
+                for fragment in html.fragments_fromstring(comment.text):
+                    if not isinstance(fragment, str):
+                        comment.addprevious(fragment)
         results = []
         seen = set()
         for item in page.xpath(
@@ -399,7 +492,8 @@ class AnnasArchive:
                 continue
             seen.add(md5)
 
-            cover = (item.xpath('.//img/@src') or [""])[0]
+            cover = (item.xpath('.//img/@data-src | .//img/@src') or [""])[0]
+            cover = urljoin(self._base + "/", cover) if cover else ""
             title_els = item.xpath(
                 './/a[contains(@class, "js-vim-focus")]'
             )
@@ -418,7 +512,7 @@ class AnnasArchive:
                 './/div[contains(@class, "text-gray-800") '
                 'and contains(@class, "text-sm")]'
             )
-            meta_text = meta_divs[0].text or "" if meta_divs else ""
+            meta_text = meta_divs[0].text_content() if meta_divs else ""
             language, extension, size, year = self._parse_meta(meta_text)
 
             results.append({
@@ -431,6 +525,7 @@ class AnnasArchive:
                 "extension": extension,
                 "size": size,
                 "language": language,
+                "publisher": publisher,
             })
         return results
 
@@ -463,25 +558,36 @@ class AnnasArchive:
 
     def resolve(self, book_id):
         log.info("Resolving Anna's Archive MD5: %s", book_id)
+        detail = html.fromstring(self._request("/md5/" + book_id).content)
+        # Server indexes and path components vary by record. Follow the links
+        # advertised for this record rather than inventing slow_download URLs.
+        paths = []
+        for href in detail.xpath("//a/@href"):
+            parsed = urlparse(urljoin(self._base, href))
+            if (parsed.netloc == urlparse(self._base).netloc
+                    and parsed.path.startswith("/slow_download/" + book_id + "/")):
+                path = parsed.path + ("?" + parsed.query if parsed.query else "")
+                if path not in paths:
+                    paths.append(path)
+        if not paths:
+            raise ValueError("Anna's Archive did not provide a download link for this book.")
         last_exc = None
-        for server_idx in (2, 3, 4, 5, 0, 1):
+        for path in paths:
             try:
-                resp = self._request(
-                    "/slow_download/{}/0/{}".format(book_id, server_idx)
-                )
+                resp = self._request(path)
                 page = html.fromstring(resp.content)
-                for href in page.xpath("//a/@href"):
+                for anchor in page.xpath("//a[@href]"):
+                    href = anchor.get("href")
                     if (
-                        book_id in href
-                        and href.startswith("http")
-                        and "annas-archive" not in href
+                        urlparse(href).scheme in ("http", "https")
+                        and urlparse(href).netloc != urlparse(self._base).netloc
+                        and (book_id in href or "download" in anchor.text_content().lower())
+                        and "annas-archive" not in (urlparse(href).hostname or "")
                     ):
                         ext = self._extension_from_url(href)
-                        log.info("Download URL from server #%d: %s",
-                                 server_idx + 1, href)
                         return href, ext
             except (requests.RequestException, ValueError) as exc:
-                log.info("Slow server #%d failed: %s", server_idx + 1, exc)
+                log.info("Anna's Archive download server failed: %s", failure_reason(exc))
                 last_exc = exc
                 continue
         if last_exc:
@@ -505,58 +611,41 @@ class AnnasArchive:
 ZLIB_BASE = "https://z-library.sk"
 
 
-class ZLibrary:
+class ZLibrary(BrowserSource):
     name = "Z-Library"
     id_pattern = re.compile(r"^[A-Za-z0-9]+\.[a-z0-9]+$")
 
     def __init__(self, base_url=None):
-        self._base = (base_url or ZLIB_BASE).rstrip("/")
-        self._session = requests.Session()
-        self._session.headers.update(HEADERS)
-
-    def _request(self, path, **kwargs):
-        url = self._base + path
-        log.info("Z-Library: GET %s", url)
-        resp = self._session.get(url, timeout=TIMEOUT, **kwargs)
-        if resp.status_code in (403, 503) and (
-            b"Checking your browser" in resp.content[:2048]
-            or b"DDoS" in resp.content[:2048]
-        ):
-            raise ValueError(
-                "Z-Library requires browser verification. "
-                "Open z-library.sk in your browser, then try again."
-            )
-        resp.raise_for_status()
-        return resp
+        self._init_session([base_url] if base_url else [
+            ZLIB_BASE, "https://z-lib.sk", "https://1lib.sk", "https://z-lib.fm",
+        ])
 
     def search(self, query):
         words = " ".join(re.findall(r"\w+", query))
         if not words:
             return []
-        page = html.fromstring(
-            self._request("/s/" + quote(words)).content
-        )
+        page = self._search_page(words, "/s/" + quote(words, safe=""))
         results = []
         seen = set()
         for card in page.xpath("//z-bookcard"):
             dl_path = card.get("download") or ""
-            dl_slug = dl_path.split("/")[-1] if "/" in dl_path else ""
+            dl_slug = urlparse(dl_path).path.rstrip("/").split("/")[-1] if "/" in dl_path else ""
             if not dl_slug:
                 continue
-            zlib_id = card.get("id", "")
+            zlib_id = card.get("id") or dl_slug
             if zlib_id in seen:
                 continue
             seen.add(zlib_id)
 
             extension = (card.get("extension") or "pdf").lower()
             book_id = "{}.{}".format(dl_slug, extension)
+            if not self.id_pattern.fullmatch(book_id):
+                continue
 
             cover_src = ""
-            img = card.xpath(".//img/@data-src")
+            img = card.xpath(".//img/@data-src | .//img/@src")
             if img and img[0] and "cover-not-exists" not in img[0]:
-                cover_src = img[0]
-                if cover_src.startswith("/"):
-                    cover_src = self._base + cover_src
+                cover_src = urljoin(self._base + "/", img[0])
 
             title = ""
             title_el = card.xpath('.//*[@slot="title"]')
@@ -569,7 +658,7 @@ class ZLibrary:
                 author = author_el[0].text_content().strip()
 
             href = card.get("href") or ""
-            page_url = (self._base + href) if href else ""
+            page_url = urljoin(self._base + "/", href) if href else ""
 
             results.append({
                 "id": book_id,
@@ -589,29 +678,17 @@ class ZLibrary:
         slug, extension = book_id.rsplit(".", 1)
         url = self._base + "/dl/" + slug
         log.info("Z-Library download: %s (.%s)", url, extension)
-        resp = self._session.head(url, timeout=TIMEOUT, allow_redirects=True)
-        final_url = resp.url
-        if resp.status_code in (403, 503):
-            raise ValueError(
-                "Z-Library requires browser verification. "
-                "Open z-library.sk in your browser, then try again."
-            )
+        final_url, headers = self._download_headers(url)
         if "/login" in final_url:
             raise ValueError(
                 "Z-Library requires a free account to download books."
             )
-        ct = resp.headers.get("Content-Type", "")
+        ct = headers.get("Content-Type", "").lower()
         if "text/html" in ct:
             raise ValueError(
                 "Z-Library requires a free account to download books."
             )
         return final_url, extension
-
-    def stream(self, url):
-        resp = self._session.get(url, timeout=TIMEOUT, stream=True)
-        resp.raise_for_status()
-        return resp
-
 
 SOURCES = {
     "standardebooks": StandardEbooks(),
@@ -650,7 +727,7 @@ def fetch_cover(path):
     return standard_ebooks_cover(path)
 
 
-def search(query, source_ids=None):
+def search(query, source_ids=None, errors=None):
     """Return ([result, ...], [name of each source that failed])."""
     chosen = [(k, v) for k, v in SOURCES.items() if not source_ids or k in source_ids]
 
@@ -658,7 +735,11 @@ def search(query, source_ids=None):
         key, source = entry
         try:
             found = source.search(query)
-        except (requests.RequestException, ElementTree.ParseError, ValueError):
+        except (requests.RequestException, ElementTree.ParseError, etree.ParserError, ValueError) as exc:
+            reason = failure_reason(exc)
+            log.warning("Search failed for %s: %s", source.name, reason)
+            if errors is not None:
+                errors[key] = reason
             return [], source.name
         for book in found:
             book.update(source=key, source_name=source.name)
@@ -683,11 +764,11 @@ MAGIC_BYTES = {
 def download(source_id, book_id, target):
     """Download a book into the open binary file `target`; return its extension."""
     source = SOURCES.get(source_id)
-    if source is None or not source.id_pattern.match(book_id or "") or ".." in book_id:
+    if source is None or not source.id_pattern.fullmatch(book_id or "") or ".." in book_id:
         raise ValueError("Unknown book.")
     log.info("Downloading %s/%s", source_id, book_id)
     url, extension = source.resolve(book_id)
-    log.info("Streaming from %s (expected .%s)", url, extension)
+    log.info("Streaming book file (expected .%s)", extension)
     size = 0
     first = b""
     stream_fn = getattr(source, "stream", None)

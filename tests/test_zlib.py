@@ -4,6 +4,8 @@ import importlib.util
 import os
 from unittest.mock import MagicMock, patch
 
+import requests
+
 import pytest
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -201,8 +203,9 @@ def test_resolve_browser_check():
     resp = _make_response(b"", url="https://zlib.test/dl/abc",
                           content_type="")
     resp.status_code = 503
+    resp.raise_for_status.side_effect = requests.HTTPError(response=resp)
     with patch.object(zl._session, "head", return_value=resp):
-        with pytest.raises(ValueError, match="browser verification"):
+        with pytest.raises(requests.HTTPError):
             zl.resolve("q9BglMXWwL.pdf")
 
 

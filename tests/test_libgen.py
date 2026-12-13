@@ -38,44 +38,11 @@ def _fixture(name):
 # ---------------------------------------------------------------------------
 
 def _parse_fixture(filename="libgen_search.html"):
-    from lxml import html
-
-    page = html.fromstring(_fixture(filename))
+    from unittest.mock import Mock, patch
     lg = LibraryGenesis(mirrors=["https://libgen.test"])
-    table = page.xpath('//table[@id="tablelibgen"]')[0]
-    results = []
-    seen = set()
-    for row in table.xpath('.//tbody/tr'):
-        cells = row.xpath('td')
-        if len(cells) < 10:
-            continue
-        md5 = lg._extract_md5(cells[9])
-        if not md5 or md5 in seen:
-            continue
-        seen.add(md5)
-        cover_src = (cells[0].xpath('.//img/@src') or [""])[0]
-        title = lg._extract_title(cells[1])
-        author = lg._clean_authors(cells[2].text_content().strip())
-        year_text = cells[4].text_content().strip()
-        year_match = re.match(r"\d{4}", year_text)
-        from urllib.parse import urljoin, urlparse
-        cover_path = ""
-        if cover_src:
-            full = urljoin("https://libgen.test/", cover_src)
-            cover_path = "libgen:" + urlparse(full).path.lstrip("/")
-        results.append({
-            "id": md5,
-            "title": title or "Untitled",
-            "author": author,
-            "year": year_match.group() if year_match else "",
-            "cover_path": cover_path,
-            "extension": cells[8].text_content().strip().lower(),
-            "size": cells[7].text_content().strip(),
-            "publisher": cells[3].text_content().strip(),
-            "language": cells[5].text_content().strip(),
-            "isbn": lg._extract_isbn(cells[1]),
-        })
-    return results
+    response = Mock(content=_fixture(filename))
+    with patch.object(lg, "_request", return_value=response):
+        return lg.search("test query")
 
 
 def test_parse_search_results_count():
@@ -262,9 +229,10 @@ def test_resolve_extracts_get_link(monkeypatch):
         status_code = 200
         headers = {"Content-Disposition": 'filename="book.epub"', "Content-Type": "application/epub+zip"}
         def raise_for_status(self): pass
+        def close(self): pass
 
-    monkeypatch.setattr(ds, "_get", lambda url, **kw: FakeGetResp())
-    monkeypatch.setattr(ds.requests, "head", lambda url, **kw: FakeHeadResp())
+    monkeypatch.setattr(lg._session, "get", lambda url, **kw: FakeGetResp())
+    monkeypatch.setattr(lg._session, "head", lambda url, **kw: FakeHeadResp())
 
     url, ext = lg.resolve("aa11bb22cc33dd44ee55ff6677889900")
     assert "get.php" in url
@@ -279,8 +247,9 @@ def test_resolve_no_get_link_raises(monkeypatch):
         status_code = 200
         headers = {}
         def raise_for_status(self): pass
+        def close(self): pass
 
-    monkeypatch.setattr(ds, "_get", lambda url, **kw: FakeGetResp())
+    monkeypatch.setattr(lg._session, "get", lambda url, **kw: FakeGetResp())
 
     with pytest.raises(ValueError, match="did not offer a download"):
         lg.resolve("aa11bb22cc33dd44ee55ff6677889900")
@@ -300,9 +269,10 @@ def test_resolve_html_response_raises(monkeypatch):
         status_code = 200
         headers = {"Content-Type": "text/html"}
         def raise_for_status(self): pass
+        def close(self): pass
 
-    monkeypatch.setattr(ds, "_get", lambda url, **kw: FakeGetResp())
-    monkeypatch.setattr(ds.requests, "head", lambda url, **kw: FakeHeadResp())
+    monkeypatch.setattr(lg._session, "get", lambda url, **kw: FakeGetResp())
+    monkeypatch.setattr(lg._session, "head", lambda url, **kw: FakeHeadResp())
 
     with pytest.raises(ValueError, match="error page"):
         lg.resolve("aa11bb22cc33dd44ee55ff6677889900")

@@ -184,12 +184,16 @@ def test_id_pattern_rejects_nonhex():
 # Download resolution
 # ---------------------------------------------------------------------------
 
+def _detail_response():
+    return _make_response(b'<html><a href="/slow_download/aabbccdd00112233aabbccdd00112233/7/9">Download</a></html>')
+
+
 def test_resolve_extracts_download_url():
     aa = AnnasArchive(base_url="https://annas.test")
     with patch.object(aa, "_request") as mock_req:
-        mock_req.return_value = _make_response(
+        mock_req.side_effect = [_detail_response(), _make_response(
             _fixture("annas_slow_download.html")
-        )
+        )]
         url, ext = aa.resolve("aabbccdd00112233aabbccdd00112233")
     assert "example-cdn.test" in url
     assert "aabbccdd00112233aabbccdd00112233" in url
@@ -209,12 +213,12 @@ def test_resolve_no_download_link():
 def test_resolve_ignores_annas_links():
     aa = AnnasArchive(base_url="https://annas.test")
     with patch.object(aa, "_request") as mock_req:
-        mock_req.return_value = _make_response(
+        mock_req.side_effect = [_detail_response(), _make_response(
             b'<html><body>'
             b'<a href="https://annas-archive.gl/md5/aabbccdd00112233aabbccdd00112233">View</a>'
             b'<a href="https://cdn.test/aabbccdd00112233aabbccdd00112233/book.epub">Download</a>'
             b'</body></html>'
-        )
+        )]
         url, ext = aa.resolve("aabbccdd00112233aabbccdd00112233")
     assert "cdn.test" in url
     assert ext == "epub"

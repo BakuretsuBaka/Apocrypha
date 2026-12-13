@@ -20,12 +20,27 @@
   <label class="me-3"><input type="checkbox" name="source" value="{{ key }}" {% if key in chosen %}checked{% endif %}> {{ source.name }}</label>
   {% endfor %}
 </form>
-{% if failed %}<div class="alert alert-warning">{{_('No answer from:')}} {{ failed|join(', ') }}</div>{% endif %}
+{% if errors %}
+<div class="alert alert-warning" role="status">
+  {% for key, reason in errors.items() %}
+  <div><strong>{{ sources[key].name }}:</strong> {{ reason }}</div>
+  {% endfor %}
+</div>
+{% endif %}
+{% if desktop_mode %}
+<div class="mb-3">
+  <p class="text-muted">{{_('If a source asks for verification or an account, connect it here. Finish verification or sign-in, then close the source window to return.')}}</p>
+  {% for key in ['libgen', 'annas', 'zlib'] %}
+  {% if key in chosen %}<button type="button" class="btn btn-sm btn-default source-connect" data-source="{{ key }}">{{_('Connect source')}}: {{ sources[key].name }}</button>{% endif %}
+  {% endfor %}
+  <p id="source-connect-status" role="status"></p>
+</div>
+{% endif %}
 {% if query and not results %}<p>{{_('No books found.')}}</p>{% endif %}
 <div class="discover-results">
   {% for book in results %}
   <div class="discover-book">
-    <img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+    {% if book.cover_path or book.cover %}<img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
     <a href="{{ book.page }}" target="_blank" rel="noopener noreferrer"><strong>{{ book.title }}</strong></a>
     <span>{{ book.author }}</span>
     <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}{% if book.get('extension') %} · {{ book.extension|upper }}{% endif %}{% if book.get('size') %} · {{ book.size }}{% endif %}</small>
@@ -42,6 +57,25 @@
   {% endfor %}
 </div>
 <script>
+document.querySelectorAll('.source-connect').forEach(function(button) {
+  button.addEventListener('click', function() {
+    var status = document.getElementById('source-connect-status');
+    if (!window.pywebview || !window.pywebview.api) {
+      status.textContent = {{_('Connect sources from the desktop app.')|tojson}};
+      return;
+    }
+    button.disabled = true;
+    status.textContent = {{_('Finish verification or sign-in in the source window, then close it.')|tojson}};
+    window.pywebview.api.connect_source(button.dataset.source, {{query|tojson}}).then(function(result) {
+      if (result.connected) { location.reload(); return; }
+      status.textContent = result.error;
+      button.disabled = false;
+    }).catch(function() {
+      status.textContent = {{_('Could not connect the source.')|tojson}};
+      button.disabled = false;
+    });
+  });
+});
 document.addEventListener('submit', function(e) {
   var form = e.target;
   if (form.action.indexOf('/discover/add') === -1) return;

@@ -1,3 +1,5 @@
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-bakubaka-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/bakubaka)
+
 # Apocrypha
 
 A desktop book library and e-reader for macOS, Windows and Linux, built on [Calibre-Web](https://github.com/janeczku/calibre-web).

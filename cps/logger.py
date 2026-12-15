@@ -52,9 +52,9 @@ class _Logger(logging.Logger):
     def error_or_exception(self, message, stacklevel=1, *args, **kwargs):
         is_debug = self.getEffectiveLevel() <= logging.DEBUG
         if not is_debug:
-            self.exception(message, stacklevel=stacklevel, *args, **kwargs)
+            self.exception(message, *args, stacklevel=stacklevel, **kwargs)
         else:
-            self.error(message, stacklevel=stacklevel, *args, **kwargs)
+            self.error(message, *args, stacklevel=stacklevel, **kwargs)
 
     def debug_no_auth(self, message, *args, **kwargs):
         message = message.strip("\r\n")

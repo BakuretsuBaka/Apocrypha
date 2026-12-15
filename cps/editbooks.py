@@ -569,6 +569,7 @@ def read_selected_books():
             ret = Response(json.dumps({'success': False,
                     'msg': 'Database error: {}'.format(e.orig if hasattr(e, "orig") else e)}),
                     mimetype='application/json')
+            return ret
 
         return json.dumps({'success': True})
     return ""

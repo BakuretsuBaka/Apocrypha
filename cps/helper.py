@@ -466,7 +466,7 @@ def rename_author_path(first_author, old_author_dir, renamed_author, calibre_pat
                             raise
                     elif os.path.isdir(new_author_path):
                         # shutil.move would nest the old author folder inside the destination.
-                        for source_dir, _, files in os.walk(old_author_path, topdown=False):
+                        for source_dir, _dirs, files in os.walk(old_author_path, topdown=False):
                             destination_dir = os.path.join(
                                 new_author_path, os.path.relpath(source_dir, old_author_path)
                             )

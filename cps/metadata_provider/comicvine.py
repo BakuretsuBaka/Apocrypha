@@ -58,9 +58,9 @@ class ComicVine(Metadata):
             except Exception as e:
                 log.warning(e)
                 return []
-            for result in result.json()["results"]:
+            for item in result.json()["results"]:
                 match = self._parse_search_result(
-                    result=result, generic_cover=generic_cover, locale=locale
+                    result=item, generic_cover=generic_cover, locale=locale
                 )
                 val.append(match)
         return val

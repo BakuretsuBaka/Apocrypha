@@ -80,7 +80,7 @@ class GoodreadsRequestException(Exception):
         self.url = url
 
     def __str__(self):
-        return self.url, ':', self.error_msg
+        return '{}: {}'.format(self.url, self.error_msg)
 
 
 class my_GoodreadsRequest(GoodreadsRequest):

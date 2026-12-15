@@ -128,6 +128,16 @@ class BrowserSource:
                 or not all(isinstance(value, str) for value in (user_agent, query, document))):
             raise ValueError("Invalid source session.")
         host = urlparse(base).hostname
+        if query and document:
+            if len(document.encode("utf-8")) > 16 * 1024 * 1024:
+                raise ValueError("Source page is too large.")
+
+            class Page:
+                content = document.encode("utf-8")
+
+                def raise_for_status(self):
+                    pass
+            _check_page(Page())
         with self._lock:
             self._base = base
             self._connect_base = base
@@ -146,13 +156,6 @@ class BrowserSource:
                 self._session.headers["User-Agent"] = user_agent
             self._browser_search = None
             if query and document:
-                if len(document.encode("utf-8")) > 16 * 1024 * 1024:
-                    raise ValueError("Source page is too large.")
-                class Page:
-                    content = document.encode("utf-8")
-                    def raise_for_status(self):
-                        pass
-                _check_page(Page())
                 self._browser_search = (query, time.monotonic(), document)
 
     def stream(self, url):
@@ -799,6 +802,12 @@ def search(query, source_ids=None, errors=None):
             log.warning("Search failed for %s: %s", source.name, reason)
             if errors is not None:
                 errors[key] = reason
+            return [], source.name
+        except Exception:
+            # A parser bug in one source must not 500 the page and hide the others' results.
+            log.exception("Search crashed for %s", source.name)
+            if errors is not None:
+                errors[key] = "This source returned something unexpected."
             return [], source.name
         for book in found:
             book.update(source=key, source_name=source.name)

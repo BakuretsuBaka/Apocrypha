@@ -64,11 +64,20 @@ document.querySelectorAll('.source-connect').forEach(function(button) {
       status.textContent = {{_('Connect sources from the desktop app.')|tojson}};
       return;
     }
+    // Use what is typed now, not the query of the last page load.
+    var typed = (document.querySelector('.discover-form input[name=q]').value || '').trim();
+    if (!typed) {
+      status.textContent = {{_('Enter a title or author first, then connect the source.')|tojson}};
+      return;
+    }
     button.disabled = true;
     status.textContent = {{_('Finish verification or sign-in in the source window, then close it.')|tojson}};
-    window.pywebview.api.connect_source(button.dataset.source, {{query|tojson}}).then(function(result) {
-      if (result.connected) { location.reload(); return; }
-      status.textContent = result.error;
+    window.pywebview.api.connect_source(button.dataset.source, typed).then(function(result) {
+      if (result.connected) {
+        document.querySelector('.discover-form').submit();  // keeps the chosen sources
+        return;
+      }
+      status.textContent = result.error || {{_('Could not connect the source.')|tojson}};
       button.disabled = false;
     }).catch(function() {
       status.textContent = {{_('Could not connect the source.')|tojson}};

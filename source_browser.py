@@ -103,7 +103,9 @@ class SourceBrowser:
                     reason = ""
                 # Only app-generated messages, never arbitrary server bodies.
                 if reason in ("The mirror is serving an nginx placeholder instead of its catalogue.",
-                              "The source requires browser verification. Use Connect source in the desktop app."):
+                              "The source requires browser verification. Use Connect source in the desktop app.",
+                              "Source page is too large.", "Invalid source session.",
+                              "Unknown source domain."):
                     raise ValueError(reason)
             response.raise_for_status()
 
@@ -168,6 +170,7 @@ class SourceBrowser:
             result = {"error": str(exc)}
         except Exception as exc:
             log.warning("Source browser request failed (%s)", type(exc).__name__)
+            result = {"error": "The source window failed to load the page. Reconnect this source."}
         try:
             self._post("/desktop-source/jobs", {"id": job["id"], "result": result})
         except requests.RequestException:

@@ -226,3 +226,38 @@ def test_annas_lazy_cards_without_repeated_outer_wrapper():
     document = b'<div class="js-aarecord-list-outer"><!--' + document + b'--></div>'
     with patch.object(source._session, 'get', return_value=response(document)):
         assert len(source.search('plato')) == 3
+
+
+def test_one_crashing_source_does_not_hide_the_others(monkeypatch):
+    from cps import discover_sources as ds
+
+    class Broken:
+        name = "Broken"
+
+        def search(self, query):
+            raise KeyError("layout changed")
+
+    class Fine:
+        name = "Fine"
+
+        def search(self, query):
+            return [{"id": "1", "title": "T", "author": "A"}]
+
+    monkeypatch.setattr(ds, "SOURCES", {"broken": Broken(), "fine": Fine()})
+    errors = {}
+    results, failed = ds.search("x", errors=errors)
+    assert [b["title"] for b in results] == ["T"]
+    assert failed == ["Broken"] and "broken" in errors
+
+
+def test_failed_connect_keeps_the_working_session():
+    import pytest
+    from cps import discover_sources as ds
+
+    source = ds.AnnasArchive("https://annas-archive.gl")
+    source.connect_browser("https://annas-archive.gl",
+                           [{"name": "c", "value": "v", "domain": "annas-archive.gl"}], "UA")
+    with pytest.raises(ValueError):
+        source.connect_browser("https://annas-archive.gl", [], "UA", "q",
+                               "<html><title>Just a moment...</title></html>")
+    assert source._session.cookies.get("c") == "v"

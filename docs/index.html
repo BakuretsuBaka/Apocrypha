@@ -6,6 +6,7 @@
 <title>Apocrypha – a desktop library with no end</title>
 <meta name="description" content="Apocrypha is a free desktop book library and e-reader for macOS, Windows and Linux, with metadata editing, legal free-book search and Send to Kindle.">
 <meta name="theme-color" content="#09060f">
+<script>try{var t=localStorage.getItem("apocrypha-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="icon" href="img/favicon.png">
 <link rel="canonical" href="https://bakuretsubaka.github.io/Apocrypha/">
 <meta property="og:type" content="website">
@@ -26,7 +27,7 @@
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-<linearGradient id="tg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#241743"/><stop offset=".55" stop-color="#4b2f8f"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient>
+<linearGradient id="tg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" style="stop-color:var(--violet-d)"/><stop offset=".55" style="stop-color:var(--violet)"/><stop offset="1" style="stop-color:var(--violet2)"/></linearGradient>
 <symbol id="tent" viewBox="0 0 200 420">
 <path d="M70 420C62 330 14 290 34 205C54 120 150 138 138 74C132 40 100 26 78 44C70 51 70 64 80 66C98 52 112 70 104 92C94 124 36 130 14 208C-6 284 38 328 30 420Z" fill="url(#tg)"/>
 <g fill="#c9b6ff" fill-opacity=".55"><circle cx="50" cy="372" r="4.5"/><circle cx="44" cy="338" r="4.2"/><circle cx="34" cy="304" r="4"/><circle cx="24" cy="266" r="3.8"/><circle cx="22" cy="230" r="3.5"/><circle cx="36" cy="192" r="3.2"/><circle cx="62" cy="164" r="3"/><circle cx="94" cy="148" r="2.8"/><circle cx="122" cy="124" r="2.5"/><circle cx="130" cy="96" r="2.2"/><circle cx="116" cy="62" r="1.8"/></g>
@@ -50,7 +51,7 @@
     <a class="btn ghost" href="https://github.com/BakuretsuBaka/Apocrypha">View on GitHub</a>
   </div>
   <p class="ver">Version <span data-version>v0.5.0</span> · macOS, Windows, Linux</p>
-  <div class="screen reveal"><svg class="tent t-fl" viewBox="0 0 200 420" aria-hidden="true"><use href="#tent"/></svg><svg class="tent t-fr" viewBox="0 0 200 420" aria-hidden="true"><use href="#tent"/></svg><div class="frame"><img src="img/library.jpg" alt="The Apocrypha library in its dark purple theme, showing a shelf of classic gothic novels" width="1211" height="908"></div></div>
+  <div class="screen reveal"><svg class="tent t-fl" viewBox="0 0 200 420" aria-hidden="true"><use href="#tent"/></svg><svg class="tent t-fr" viewBox="0 0 200 420" aria-hidden="true"><use href="#tent"/></svg><div class="frame"><img data-shot="library" src="img/library.jpg" alt="The Apocrypha library in its dark purple theme, showing a shelf of classic gothic novels" width="1211" height="908"></div></div>
 </div></header>
 
 <section id="features"><div class="wrap">
@@ -73,9 +74,9 @@
   <h2>From the shelf to the last page</h2>
 </div>
   <div class="strip reveal"><div class="row">
-    <figure><img src="img/book.jpg" alt="A book page for Dracula with download and read buttons and subject tags" width="1211" height="908" loading="lazy"><figcaption>Book pages with every format and subject</figcaption></figure>
-    <figure><img src="img/find.jpg" alt="Find books results for Lovecraft with covers from three free sources" width="1211" height="908" loading="lazy"><figcaption>Find books, with endless scroll</figcaption></figure>
-    <figure><img src="img/settings.jpg" alt="The single Settings page with library tools" width="1211" height="908" loading="lazy"><figcaption>One Settings page for everything</figcaption></figure>
+    <figure><img data-shot="book" src="img/book.jpg" alt="A book page for Dracula with download and read buttons and subject tags" width="1211" height="908" loading="lazy"><figcaption>Book pages with every format and subject</figcaption></figure>
+    <figure><img data-shot="find" src="img/find.jpg" alt="Find books results for Lovecraft with covers from three free sources" width="1211" height="908" loading="lazy"><figcaption>Find books, with endless scroll</figcaption></figure>
+    <figure><img data-shot="settings" src="img/settings.jpg" alt="The single Settings page with library tools" width="1211" height="908" loading="lazy"><figcaption>One Settings page for everything</figcaption></figure>
   </div></div>
 </section>
 
@@ -85,14 +86,15 @@
     <h2>Dark by default, purple by nature</h2>
     <ul class="list">
       <li><b>Apocrypha</b> is the default: near-black surfaces with a violet glow, taken from the icon.</li>
-      <li><b>Pick another theme</b> under Settings. The classic light look is still there.</li>
+      <li><b>Pick another theme</b> under Settings. Try them on this page: click one on the right.</li>
       <li><b>One Settings page</b> holds your e-reader address, language, sidebar and library tools.</li>
     </ul>
   </div>
   <div class="themes reveal">
-    <div class="swatch"><i style="background:linear-gradient(135deg,#110e17 55%,#8b5cf6)"></i><div><b>Apocrypha</b><span>Dark with violet highlights. The default.</span></div></div>
-    <div class="swatch"><i style="background:linear-gradient(135deg,#f2f2f2 55%,#337ab7)"></i><div><b>Standard</b><span>The original light theme.</span></div></div>
-    <div class="swatch"><i style="background:linear-gradient(135deg,#1a1d24 55%,#45b29d)"></i><div><b>caliBlur</b><span>A dark, frosted theme.</span></div></div>
+    <button class="swatch" data-theme-pick="apocrypha" aria-pressed="true"><i style="background:linear-gradient(135deg,#110e17 55%,#8b5cf6)"></i><span><b>Apocrypha</b><span>Dark with violet highlights. The default.</span></span></button>
+    <button class="swatch" data-theme-pick="standard" aria-pressed="false"><i style="background:linear-gradient(135deg,#f2f2f2 55%,#337ab7)"></i><span><b>Standard</b><span>The original light theme.</span></span></button>
+    <button class="swatch" data-theme-pick="caliblur" aria-pressed="false"><i style="background:linear-gradient(135deg,#1a1d24 55%,#45b29d)"></i><span><b>caliBlur</b><span>A dark, frosted theme.</span></span></button>
+    <p class="themes-hint">Click a theme to try it on this page.</p>
   </div>
 </div></section>
 

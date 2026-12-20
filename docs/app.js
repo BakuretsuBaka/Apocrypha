@@ -27,6 +27,18 @@
     });
     document.querySelectorAll('[data-version]').forEach(function(e){e.textContent=rel.tag_name});
   }).catch(function(){});
+  var picks=document.querySelectorAll('[data-theme-pick]');
+  function setTheme(t,save){
+    document.documentElement.dataset.theme=t;
+    var meta=document.querySelector('meta[name=theme-color]');
+    if(meta)meta.content={apocrypha:'#09060f',standard:'#f2f2f2',caliblur:'#14171c'}[t];
+    document.querySelectorAll('img[data-shot]').forEach(function(i){i.src='img/'+(t==='apocrypha'?'':t+'-')+i.dataset.shot+'.jpg'});
+    picks.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.themePick===t?'true':'false')});
+    if(save)try{localStorage.setItem('apocrypha-theme',t)}catch(e){}
+  }
+  var saved;try{saved=localStorage.getItem('apocrypha-theme')}catch(e){}
+  setTheme(saved||'apocrypha',false);
+  picks.forEach(function(b){b.addEventListener('click',function(){setTheme(b.dataset.themePick,true)})});
   var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.12});
   document.querySelectorAll('.reveal').forEach(function(e){io.observe(e)});
 })();

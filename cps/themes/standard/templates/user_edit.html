@@ -71,7 +71,7 @@
   </form>
   {% if profile and current_user.role_admin() %}
   <hr class="my-4">
-  <h2 class="h5 mb-3">{{_('Library and tools')}}</h2>
+  <p class="h5 fw-bold mb-3">{{_('Library and tools')}}</p>
   <p class="text-muted">{{_('Library folder:')}} {{ config.config_calibre_dir }}</p>
   <div class="row row-cols-1 row-cols-md-2 gy-2 gx-2 col-lg-10">
     {% for href, label, id in [

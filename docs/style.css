@@ -29,7 +29,7 @@ nav .links a:hover{color:var(--violet2)}
 h1{font-family:"Didot","Bodoni 72","Palatino",Georgia,serif;font-size:clamp(3rem,11vw,7.6rem);line-height:1;font-weight:700;letter-spacing:.07em;text-transform:uppercase;background:linear-gradient(180deg,#f3ecff 10%,#b79cff 55%,#6d3fdb);-webkit-background-clip:text;background-clip:text;color:transparent}
 .etym{margin:18px auto 0;max-width:560px;font-family:Georgia,"Times New Roman",serif;font-style:italic;color:var(--pewter);font-size:1.05rem}
 .etym b{font-style:normal;letter-spacing:.08em}
-.lead{max-width:620px;margin:22px auto 34px;font-size:1.2rem;color:var(--mute)}
+.lead{max-width:620px;margin:26px auto 34px;font-size:1.2rem;color:var(--mute)}
 .cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
 .ver{margin-top:16px;font-size:.85rem;color:var(--mute)}
 .screen{position:relative;max-width:1000px;margin:64px auto 0}

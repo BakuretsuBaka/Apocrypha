@@ -1,0 +1,17 @@
+{% for book in results %}
+  <div class="discover-book">
+    {% if book.cover_path or book.cover %}<img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
+    <a href="{{ book.page }}" target="_blank" rel="noopener noreferrer"><strong>{{ book.title }}</strong></a>
+    <span>{{ book.author }}</span>
+    <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}{% if book.get('extension') %} · {{ book.extension|upper }}{% endif %}{% if book.get('size') %} · {{ book.size }}{% endif %}</small>
+    <form method="post" action="{{ url_for('discover.add') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="source" value="{{ book.source }}">
+      <input type="hidden" name="id" value="{{ book.id }}">
+      <input type="hidden" name="title" value="{{ book.title }}">
+      <input type="hidden" name="author" value="{{ book.author }}">
+      <input type="hidden" name="q" value="{{ query }}">
+      <button class="btn btn-sm btn-primary w-100" type="submit">{{_('Add to library')}}</button>
+    </form>
+  </div>
+{% endfor %}

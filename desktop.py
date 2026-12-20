@@ -223,7 +223,6 @@ def check_for_updates(window, quiet):
 def show_window():
     import webview
     from webview.menu import Menu, MenuAction
-    from source_browser import SourceBrowser
 
     port = free_port()
     token = secrets.token_urlsafe(32)
@@ -237,13 +236,9 @@ def show_window():
             sys.exit("Apocrypha's library server did not start; see {}".format(
                 os.path.join(data_dir(), "config", "apocrypha.log")))
         webview.settings["ALLOW_DOWNLOADS"] = True
-        source_browser = SourceBrowser(port, token)
         window = webview.create_window(
             APP_NAME, "http://127.0.0.1:{}/desktop-login?token={}".format(port, token),
-            width=1200, height=800, min_size=(800, 600), text_select=True,
-            js_api=source_browser)
-        source_browser._window = window
-        window.events.closed += source_browser._shutdown
+            width=1200, height=800, min_size=(800, 600), text_select=True)
         window.events.loaded += lambda: window.evaluate_js(PAGE_FIXES)
         menu = [Menu("Updates", [MenuAction("Check for Updates", lambda: check_for_updates(window, False))])]
         # Linux builds bundle Qt; macOS and Windows use the system web view.

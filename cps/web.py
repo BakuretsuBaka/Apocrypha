@@ -39,7 +39,7 @@ from sqlalchemy.sql.functions import coalesce
 from werkzeug.datastructures import Headers
 from werkzeug.security import generate_password_hash, check_password_hash
 
-from . import constants, logger, isoLanguages, services, limiter
+from . import constants, logger, isoLanguages, services, limiter, themes
 from . import db, ub, config, app
 from . import calibre_db, kobo_sync_status
 from .search import render_search_results, render_adv_search_results
@@ -1509,6 +1509,11 @@ def change_profile(kobo_support, local_oauth_check, oauth_status, translations, 
         current_user.random_books = 1 if to_save.get("show_random") == "on" else 0
         current_user.default_language = to_save.get("default_language", "all")
         current_user.locale = to_save.get("locale", "en")
+        if current_user.role_admin() and "config_theme" in to_save:
+            if not themes.is_valid_theme(to_save["config_theme"]):
+                raise Exception(_("Invalid Theme"))
+            config.config_theme = int(to_save["config_theme"])
+            config.save()
         old_state = current_user.kobo_only_shelves_sync
         # 1 -> 0: nothing has to be done
         # 0 -> 1: all synced books have to be added to archived books, + currently synced shelves which
@@ -1525,7 +1530,7 @@ def change_profile(kobo_support, local_oauth_check, oauth_status, translations, 
                                      translations=translations,
                                      profile=1,
                                      languages=languages,
-                                     title=_("%(name)s's Profile", name=current_user.name),
+                                     title=_("Settings"), themes=themes.get_available_themes(),
                                      page="me",
                                      kobo_support=kobo_support,
                                      registered_oauth=local_oauth_check,
@@ -1575,7 +1580,7 @@ def profile():
                                  content=current_user,
                                  config=config,
                                  kobo_support=kobo_support,
-                                 title=_("%(name)s's Profile", name=current_user.name),
+                                 title=_("Settings"), themes=themes.get_available_themes(),
                                  page="me",
                                  registered_oauth=local_oauth_check,
                                  oauth_status=oauth_status)

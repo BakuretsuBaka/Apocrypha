@@ -43,12 +43,8 @@ def run(root):
         r._content_consumed = True
         r.headers["Content-Type"] = content_type
         return r
-    source = ds.SOURCES["welib"]
-    md5 = "0123456789abcdef0123456789abcdef"
-    detail = ('<a href="/auto_download/%s/0/1">Download</a>' % md5).encode()
-    form = dict(source="welib", id=md5 + ".pdf", title="Local import fixture", author="Test Author")
-    with patch.object(source, "_request", return_value=response(detail, "text/html")), \
-            patch.object(source, "stream", return_value=response(book, "application/octet-stream")):
+    form = dict(source="gutenberg", id="1234", title="Local import fixture", author="Test Author")
+    with patch.object(ds, "_get", return_value=response(book, "application/octet-stream")):
         result = client.post("/discover/add", data=form, headers={"Accept":"application/json"})
     assert result.status_code == 201, result.data[:500]
     with sqlite3.connect(Path(folders["Library"]) / "metadata.db") as db:
@@ -56,8 +52,7 @@ def run(root):
                          (result.json["book_id"],)).fetchone()
     assert row and row[2] == "PDF", row
     assert (Path(folders["Library"]) / row[0] / (row[1]+".pdf")).read_bytes() == book
-    with patch.object(source, "_request", return_value=response(detail, "text/html")), \
-            patch.object(source, "stream", return_value=response(b"<html>Waiting</html>", "text/html")):
+    with patch.object(ds, "_get", return_value=response(b"<html>Waiting</html>", "text/html")):
         result = client.post("/discover/add", data=form, headers={"Accept": "application/json"})
     assert result.status_code == 422 and result.json["error"]
     with sqlite3.connect(Path(folders["Library"]) / "metadata.db") as db:

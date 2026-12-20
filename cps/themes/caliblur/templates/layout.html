@@ -61,7 +61,7 @@
             {% if current_user.is_authenticated or g.allow_anonymous %}
               <li class="dropdown"><a href="#" class="dropdown-toggle profileDrop dropdown" data-bs-toggle="dropdown" role="button" aria-expanded="false" title="{{_('Account')}}"><span class="profileDropIcon" aria-hidden="true"><img src="{{ url_for('static', filename='css/img/user-icon.svg') }}" alt=""></span></a><span class="caliblur-nav-label">{{current_user.name}}</span>
                 <ul class="dropdown-menu dropdown-menu-end profileDropli">
-                    <li><a id="top_user" href="{{url_for('web.profile')}}" ><i class="bi bi-person"></i> <span class="caliblur-nav-label">{{current_user.name}}</span></a></li>
+                    <li><a id="top_user" href="{{url_for('web.profile')}}" ><i class="bi bi-gear"></i> <span class="caliblur-nav-label">{{_("Settings")}}</span></a></li>
                     {% if not current_user.is_anonymous %}
                     <li class="dropdown"><a id="nav_about" href="{{url_for('about.stats')}}"><i class="bi bi-info-circle"></i> {{_('About')}}</a></li>
                     {% endif %}
@@ -88,9 +88,6 @@
               {% endif %}
               {% if not current_user.is_anonymous and not simple%}
                 <li class="top_tasks"><span class="top-tasks-label">{{_('Manage')}}</span><a id="top_tasks" class="tasks-btn-tooltip" href="{{url_for('tasks.get_tasks_status')}}" data-bs-toggle="tooltip" title="{{_('Tasks')}}" data-bs-placement="bottom" data-viewport="#main-nav"><i class="bi bi-list-task"></i> <span class="caliblur-nav-label">{{_('Tasks')}}</span></a></li>
-              {% endif %}
-              {% if current_user.role_admin() %}
-                <li class="top_admin"><a id="top_admin" class="admin-btn-tooltip" href="{{url_for('admin.admin')}}" data-bs-toggle="tooltip" title="{{_('Settings')}}" data-bs-placement="bottom" data-viewport="#main-nav"><i class="bi bi-speedometer2"></i> <span class="caliblur-nav-label">{{_('Admin')}}</span></a></li>
               {% endif %}
             {% endif %}
           </ul>

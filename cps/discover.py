@@ -32,10 +32,28 @@ def index():
     chosen = request.args.getlist("source") or list(discover_sources.SOURCES)
     errors = {}
     results, failed = discover_sources.search(query, chosen, errors=errors) if query else ([], [])
-    return render_title_template("discover.html", title=_("Find books"), page="discover",
+    return render_title_template("discover.html", title=_("Find books"), page="findbooks",
                                  query=query, chosen=chosen, results=results, failed=failed,
-                                 errors=errors, desktop_mode=bool(os.environ.get("APOCRYPHA_DESKTOP")),
-                                 sources=discover_sources.SOURCES)
+                                 errors=errors, sources=discover_sources.SOURCES)
+
+
+@discover.route("/discover/more")
+@login_required_if_no_ano
+@upload_required
+def more():
+    """The next page of results as card markup, for endless scrolling."""
+    query = request.args.get("q", "").strip()[:200]
+    try:
+        page = min(max(int(request.args.get("page", "2")), 1), 100)
+    except ValueError:
+        abort(400)
+    chosen = request.args.getlist("source") or list(discover_sources.SOURCES)
+    errors = {}
+    results, failed = discover_sources.search(query, chosen, errors=errors, page=page) if query else ([], [])
+    response = make_response(render_title_template("discover_cards.html", results=results, query=query))
+    # Stop as soon as every source that answered has run dry.
+    response.headers["X-Has-More"] = "1" if results else "0"
+    return response
 
 
 def _add_to_library(path, extension, title, author):

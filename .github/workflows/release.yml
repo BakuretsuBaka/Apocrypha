@@ -46,14 +46,6 @@ jobs:
         timeout-minutes: 6
       - name: Verify book import into a temporary library
         run: python tests/source_import_smoke.py
-      - name: Native source-session integration
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a python tests/source_browser_smoke.py
-          else
-            python tests/source_browser_smoke.py
-          fi
-        timeout-minutes: 3
       - run: pyinstaller --noconfirm Apocrypha.spec
       - name: Launch the built app
         run: |

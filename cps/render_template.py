@@ -40,7 +40,7 @@ def themed_render(template_name, **kwargs):
     try:
         return render_theme_template(active_theme, template_name, _fallback=False, **kwargs)
     except TemplateNotFound:
-        default_theme = themes.get_default_theme()["identifier"]
+        default_theme = themes.TEMPLATE_FALLBACK
         if active_theme == default_theme:
             raise
         return render_template("_themes/{}/{}".format(default_theme, template_name),
@@ -145,6 +145,7 @@ def render_title_template(*args, **kwargs):
                              instance=config.config_calibre_web_title,
                              sidebar=sidebar,
                              simple=simple,
+                             app_theme=themes.get_theme(config.config_theme)["identifier"],
                              accept=config.config_upload_formats.split(','),
                              **kwargs)
     except PermissionError:

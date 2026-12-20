@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 {% from theme('modal_dialogs.html') import restrict_modal, delete_book, filechooser_modal, delete_confirm_modal, change_confirm_modal %}
 {% import 'image.html' as image %}
-<html lang="{{ current_user.locale }}">
+<html lang="{{ current_user.locale }}" data-app-theme="{{ app_theme }}">
   <head>
     <title>{{instance}} | {{title}}</title>
     <meta charset="utf-8">
@@ -24,6 +24,7 @@
     <link href="{{ url_for('static', filename='css/upload.css') }}" rel="stylesheet" media="screen">
     <link href="{{ url_for('static', filename='css/bootstrap-icons.min.css') }}" rel="stylesheet" media="screen">
     <link href="{{ url_for('static', filename='css/standard.css') }}" rel="stylesheet" media="screen">
+    {% if app_theme == 'apocrypha' %}<link href="{{ url_for('static', filename='css/apocrypha.css') }}" rel="stylesheet" media="screen">{% endif %}
   </head>
   <body class="{{ page }} {{ bodyClass }}">
     <!-- Static navbar -->
@@ -73,10 +74,7 @@
               {% if not current_user.is_anonymous and not simple%}
                 <li class="nav-item top_tasks"><a class="nav-link" id="top_tasks" href="{{url_for('tasks.get_tasks_status')}}"><i class="bi bi-list-task layout-icon" aria-hidden="true"></i> <span class="d-none d-lg-inline">{{_('Tasks')}}</span></a></li>
               {% endif %}
-              {% if current_user.role_admin() %}
-                <li class="nav-item"><a class="nav-link" id="top_admin" href="{{url_for('admin.admin')}}"><i class="bi bi-speedometer2 layout-icon" aria-hidden="true"></i> <span class="d-none d-lg-inline">{{_('Settings')}}</span></a></li>
-              {% endif %}
-              <li class="nav-item"><a class="nav-link" id="top_user" href="{% if not current_user.is_anonymous %}{{url_for('web.profile')}}{% else %}{{url_for('web.login', next=(request.path + "?" + request.query_string.decode("utf-8")).rstrip("?"))}}{% endif %}"><i class="bi bi-person layout-icon" aria-hidden="true"></i> <span class="d-none d-lg-inline">{{_('My settings')}}</span></a></li>
+              <li class="nav-item"><a class="nav-link" id="top_user" href="{% if not current_user.is_anonymous %}{{url_for('web.profile')}}{% else %}{{url_for('web.login', next=(request.path + "?" + request.query_string.decode("utf-8")).rstrip("?"))}}{% endif %}"><i class="bi bi-gear layout-icon" aria-hidden="true"></i> <span class="d-none d-lg-inline">{{_('Settings')}}</span></a></li>
             {% endif %}
           </ul>
         </div><!--/.nav-collapse -->

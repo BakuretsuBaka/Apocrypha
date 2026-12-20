@@ -27,66 +27,49 @@
   {% endfor %}
 </div>
 {% endif %}
-{% if desktop_mode %}
-<div class="mb-3">
-  <p class="text-muted">{{_('Connect a source to complete verification or sign-in. Close its window when finished; Apocrypha will resume your search.')}}</p>
-  {% for key in ['libgen', 'zlib', 'welib'] %}
-  {% if key in chosen %}<button type="button" class="btn btn-sm btn-default source-connect" data-source="{{ key }}">{{_('Connect source')}}: {{ sources[key].name }}</button>{% endif %}
-  {% endfor %}
-  <p id="source-connect-status" role="status"></p>
-</div>
-{% endif %}
 {% if query and not results %}<p>{{_('No books found.')}}</p>{% endif %}
 <div class="discover-results">
-  {% for book in results %}
-  <div class="discover-book">
-    {% if book.cover_path or book.cover %}<img src="{{ url_for('discover.cover', path=book.cover_path) if book.cover_path else book.cover }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}
-    <a href="{{ book.page }}" target="_blank" rel="noopener noreferrer"><strong>{{ book.title }}</strong></a>
-    <span>{{ book.author }}</span>
-    <small class="text-muted">{{ book.source_name }}{% if book.year %} · {{ book.year }}{% endif %}{% if book.get('extension') %} · {{ book.extension|upper }}{% endif %}{% if book.get('size') %} · {{ book.size }}{% endif %}</small>
-    <form method="post" action="{{ url_for('discover.add') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="source" value="{{ book.source }}">
-      <input type="hidden" name="id" value="{{ book.id }}">
-      <input type="hidden" name="title" value="{{ book.title }}">
-      <input type="hidden" name="author" value="{{ book.author }}">
-      <input type="hidden" name="q" value="{{ query }}">
-      <button class="btn btn-sm btn-primary w-100" type="submit">{{_('Add to library')}}</button>
-    </form>
-  </div>
-  {% endfor %}
+  {% include theme("discover_cards.html") %}
 </div>
+{% if results %}
+<div id="discover-more" class="text-center text-muted my-4" role="status" data-next="2" data-query="{{ query }}" data-sources="{{ chosen|join(',') }}">{{_('Loading more…')}}</div>
+{% endif %}
 <script>
-document.querySelectorAll('.source-connect').forEach(function(button) {
-  button.addEventListener('click', function() {
-    var status = document.getElementById('source-connect-status');
-    if (!window.pywebview || !window.pywebview.api) {
-      status.textContent = {{_('Connect sources from the desktop app.')|tojson}};
-      return;
-    }
-    // Use what is typed now, not the query of the last page load.
-    var typed = (document.querySelector('.discover-form input[name=q]').value || '').trim();
-    var connectButtons = document.querySelectorAll('.source-connect');
-    connectButtons.forEach(function(el) { el.disabled = true; });
-    status.textContent = {{_('Finish verification or sign-in in the source window, then close it.')|tojson}};
-    window.pywebview.api.connect_source(button.dataset.source, typed).then(function(result) {
-      if (result.connected) {
-        if (typed) {
-          document.querySelector('.discover-form').submit();  // keeps the chosen sources
+(function() {
+  var sentinel = document.getElementById('discover-more');
+  if (!sentinel) return;
+  var grid = document.querySelector('.discover-results');
+  var loading = false, done = false;
+  function finish(text) { done = true; observer.disconnect(); sentinel.textContent = text; }
+  function loadMore() {
+    if (loading || done) return;
+    loading = true;
+    var params = new URLSearchParams({q: sentinel.dataset.query, page: sentinel.dataset.next});
+    sentinel.dataset.sources.split(',').forEach(function(s) { if (s) params.append('source', s); });
+    fetch({{ url_for('discover.more')|tojson }} + '?' + params, {headers: {'Accept': 'text/html'}})
+      .then(function(r) { if (!r.ok) throw new Error(); return r.text().then(function(t) { return [r, t]; }); })
+      .then(function(pair) {
+        var html = pair[1].trim();
+        if (html) grid.insertAdjacentHTML('beforeend', html);
+        if (pair[0].headers.get('X-Has-More') !== '1') {
+          finish(html || grid.children.length ? {{_('No more results.')|tojson}} : '');
           return;
         }
-        status.textContent = {{_('Source connected. Enter a search to find books.')|tojson}};
-        connectButtons.forEach(function(el) { el.disabled = false; });
-        return;
-      }
-      status.textContent = result.error || {{_('Could not connect the source.')|tojson}};
-      connectButtons.forEach(function(el) { el.disabled = false; });
-    }).catch(function() {
-      status.textContent = {{_('Could not connect the source.')|tojson}};
-      connectButtons.forEach(function(el) { el.disabled = false; });
-    });
-  });
-});
+        sentinel.dataset.next = String(parseInt(sentinel.dataset.next, 10) + 1);
+        loading = false;
+        // A tall window may still show the sentinel after adding a page.
+        observer.unobserve(sentinel); observer.observe(sentinel);
+      })
+      .catch(function() {
+        loading = false;
+        sentinel.textContent = {{_('Could not load more results. Scroll again to retry.')|tojson}};
+      });
+  }
+  var observer = new IntersectionObserver(function(entries) {
+    if (entries.some(function(e) { return e.isIntersecting; })) loadMore();
+  }, {root: document.querySelector('.page-content'), rootMargin: '400px'});
+  observer.observe(sentinel);
+})();
 document.addEventListener('submit', function(e) {
   var form = e.target;
   if (form.action.indexOf('/discover/add') === -1) return;

@@ -18,6 +18,19 @@
 
 THEMES = (
     {
+        "id": 2,
+        "identifier": "apocrypha",
+        "label": "Apocrypha (dark purple)",
+        "templates": "standard",
+        "configurable": True,
+        "css_files": (),
+        "js_files": (),
+        "body_class": "",
+        "show_home_shortcuts": False,
+        "profile_dropdown": False,
+        "show_upload_loader": False
+    },
+    {
         "id": 0,
         "identifier": "standard",
         "label": "Standard Theme",
@@ -53,7 +66,8 @@ THEMES = (
 
 THEMES_BY_ID = {theme["id"]: theme for theme in THEMES}
 THEMES_BY_IDENTIFIER = {theme["identifier"]: theme for theme in THEMES}
-DEFAULT_THEME = THEMES_BY_ID[0]
+DEFAULT_THEME = THEMES_BY_ID[2]
+TEMPLATE_FALLBACK = "standard"
 
 
 def get_available_themes():
@@ -82,7 +96,8 @@ def is_valid_theme(theme_id):
 
 
 def get_theme_identifier(theme_id, blueprint_name=None):
-    return get_theme(theme_id)["identifier"]
+    theme = get_theme(theme_id)
+    return theme.get("templates", theme["identifier"])
 
 
 def get_theme_by_identifier(identifier):

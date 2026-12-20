@@ -120,3 +120,10 @@ def test_reverification_does_not_open_untracked_window():
         api._execute(job)
     view.window.show.assert_not_called()
     assert "Connect source" in post.call_args.args[1]["result"]["error"]
+
+
+def test_navigation_accepts_normalized_libgen_filters_not_stale_query():
+    assert SourceBrowser._same_navigation("https://libgen.test/index.php?req=Plato&res=25",
+                                          "https://libgen.test/index.php?req=Plato")
+    assert not SourceBrowser._same_navigation("https://libgen.test/index.php?req=Plato&res=25",
+                                              "https://libgen.test/index.php?req=Aristotle")

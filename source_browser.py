@@ -179,13 +179,16 @@ class SourceBrowser:
     @staticmethod
     def _same_navigation(expected, actual):
         a, b = urlparse(expected), urlparse(actual)
-        if a.path.rstrip("/") != b.path.rstrip("/"):
+        if unquote(a.path).rstrip("/") != unquote(b.path).rstrip("/"):
             return False
         # Sites can append tracking or verification parameters, but must not
         # return an old search or a different book.
         expected_params = parse_qs(a.query, keep_blank_values=True)
         actual_params = parse_qs(b.query, keep_blank_values=True)
-        return all(actual_params.get(key) == value for key, value in expected_params.items())
+        # LibGen may normalize or omit default filters. Identity parameters
+        # (query, edition, hash) must still match.
+        identity = {key: value for key, value in expected_params.items() if key in ("q", "req", "md5", "id")}
+        return all(actual_params.get(key) == value for key, value in (identity or expected_params).items())
 
     def _navigate(self, view, url):
         view.window.load_url(url)
@@ -199,6 +202,8 @@ class SourceBrowser:
         try:
             if view is not None and not view.connecting and self._approved(view, job["url"]):
                 with view.lock:
+                    if view.connecting:
+                        raise ValueError("Finish connecting this source before searching.")
                     snapshot = self._navigate(view, job["url"])
                     if not self._approved(view, snapshot["url"]):
                         raise ValueError("The source redirected outside its configured domains. Reconnect it.")

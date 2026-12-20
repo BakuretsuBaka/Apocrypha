@@ -19,8 +19,8 @@ def matches_search(url, source_id, query):
     parsed = urlparse(url)
     if source_id == "zlib":
         return unquote(parsed.path).rstrip("/") == "/s/" + query
-    key = "q" if source_id in ("annas", "welib") else "req"
-    path = "/search" if source_id in ("annas", "welib") else "/index.php"
+    key = "q" if source_id == "welib" else "req"
+    path = "/search" if source_id == "welib" else "/index.php"
     return parsed.path.rstrip("/") == path and parse_qs(parsed.query).get(key, [""])[0] == query
 
 
@@ -29,23 +29,14 @@ def matches_search(url, source_id, query):
 READ_PAGE = r"""(function() {
   var root = document.documentElement.cloneNode(true);
   root.querySelectorAll('script,style,link,meta:not([charset])').forEach(function(n) { n.remove(); });
-  // Anna’s Archive has used HTML comments for lazy result rows.
-  var walker = document.createTreeWalker(document.documentElement, 128);
-  var commented = 0;
-  while (walker.nextNode()) {
-    if (/\/md5\/[0-9a-f]{32}/i.test(walker.currentNode.nodeValue || '')) commented++;
-  }
   return {url: location.href, title: document.title, ready: document.readyState,
           document: root.outerHTML, user_agent: navigator.userAgent,
-          count: document.querySelectorAll('z-bookcard,a[href*="/md5/"],#tablelibgen tr,.book-card').length + commented};
+          count: document.querySelectorAll('z-bookcard,a[href*="/md5/"],#tablelibgen tr,.book-card').length};
 })()"""
 
 
 def page_problem(snapshot):
     title = (snapshot.get("title") or "").lower()
-    document = (snapshot.get("document") or "").lower()
-    if "the end of anna's archive" in document and "locked out of our servers" in document:
-        return "shutdown"
     if any(word in title for word in ("welcome to nginx", "404 not found", "502 bad gateway",
                                      "503 service unavailable", "this site can’t be reached",
                                      "this site can't be reached", "problem loading page")):
@@ -209,8 +200,6 @@ class SourceBrowser:
                         raise ValueError("The source redirected outside its configured domains. Reconnect it.")
                     problem = page_problem(snapshot)
                     if problem:
-                        if problem == "shutdown":
-                            raise ValueError("Anna's Archive has published a shutdown notice; its catalogue is unavailable.")
                         if problem == "placeholder":
                             raise ValueError("The source is unavailable. Reconnect to try a working mirror.")
                         # Reopen through Connect source so the refreshed session is
@@ -233,7 +222,7 @@ class SourceBrowser:
         if ("{}://{}".format(current.scheme, current.netloc) != self._origin
                 or current.path.rstrip("/") != "/discover"):
             return {"error": "Open Find books before connecting a source."}
-        if source_id not in ("annas", "zlib", "libgen", "welib"):
+        if source_id not in ("zlib", "libgen", "welib"):
             return {"error": "Unknown source."}
         if not self._lock.acquire(blocking=False):
             return {"error": "Finish connecting the other source first."}
@@ -346,8 +335,6 @@ class SourceBrowser:
                 if not self._approved(view, snapshot["url"]):
                     raise ValueError("Return to the source's search page before closing this window.")
                 problem = page_problem(snapshot)
-                if problem == "shutdown":
-                    raise ValueError("Anna's Archive has published a shutdown notice; its catalogue is unavailable.")
                 if problem == "placeholder":
                     raise ValueError("No working mirror was found. The source is unavailable.")
                 if problem:

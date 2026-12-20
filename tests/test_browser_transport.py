@@ -10,7 +10,7 @@ def test_native_job_round_trip_preserves_query_and_utf8_document():
     broker = BrowserTransport()
     result = {}
     def request():
-        result['response'] = broker.request('annas', 'https://annas.test/search', params={'q': 'Über den Menschen'})
+        result['response'] = broker.request('welib', 'https://welib.test/search', params={'q': 'Über den Menschen'})
     thread = threading.Thread(target=request)
     thread.start()
     deadline = time.monotonic() + 2

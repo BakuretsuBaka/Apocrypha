@@ -30,7 +30,7 @@
 {% if desktop_mode %}
 <div class="mb-3">
   <p class="text-muted">{{_('Connect a source to complete verification or sign-in. Close its window when finished; Apocrypha will resume your search.')}}</p>
-  {% for key in ['libgen', 'annas', 'zlib', 'welib'] %}
+  {% for key in ['libgen', 'zlib', 'welib'] %}
   {% if key in chosen %}<button type="button" class="btn btn-sm btn-default source-connect" data-source="{{ key }}">{{_('Connect source')}}: {{ sources[key].name }}</button>{% endif %}
   {% endfor %}
   <p id="source-connect-status" role="status"></p>

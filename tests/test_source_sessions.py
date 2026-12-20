@@ -76,9 +76,9 @@ def test_cookie_import_is_domain_scoped_and_browser_snapshot_avoids_second_chall
 
 
 def test_snapshot_expires():
-    source = ds.AnnasArchive(base_url='https://annas.test')
-    document = (ROOT / 'tests/fixtures/annas_search.html').read_text()
-    source.connect_browser('https://annas.test', [], 'Browser', 'plato', document)
+    source = ds.ZLibrary(base_url='https://zlib.test')
+    document = (ROOT / 'tests/fixtures/zlib_search.html').read_text()
+    source.connect_browser('https://zlib.test', [], 'Browser', 'plato', document)
     with patch.object(ds.time, 'monotonic', return_value=source._browser_search[1] + 121):
         with patch.object(source._session, 'get', return_value=response(b'<html>No results</html>')) as get:
             assert source.search('plato') == []
@@ -86,39 +86,15 @@ def test_snapshot_expires():
 
 
 def test_snapshot_cannot_be_a_challenge():
-    source = ds.AnnasArchive(base_url='https://annas.test')
+    source = ds.ZLibrary(base_url='https://zlib.test')
     with pytest.raises(ValueError, match='verification'):
-        source.connect_browser('https://annas.test', [], '', 'plato', '<title>DDoS-Guard</title>')
+        source.connect_browser('https://zlib.test', [], '', 'plato', '<title>DDoS-Guard</title>')
     assert source._browser_search is None
 
 
 def test_unknown_browser_domain_rejected():
     with pytest.raises(ValueError, match='domain'):
-        ds.AnnasArchive().connect_browser('https://other.test', [], '')
-
-
-def test_annas_comment_cards_and_nested_metadata():
-    source = ds.AnnasArchive(base_url='https://annas.test')
-    document = (ROOT / 'tests/fixtures/annas_search.html').read_bytes()
-    document = document.replace(b'English [en]', b'<span>English [en]</span>')
-    document = b'<html><body><!--' + document + b'--></body></html>'
-    with patch.object(source._session, 'get', return_value=response(document)):
-        results = source.search('plato')
-    assert len(results) == 3
-    assert results[0]['language'] == 'English'
-    assert results[0]['publisher'] == 'Example Press, London, 2019'
-
-
-def test_annas_uses_advertised_download_paths_and_no_md5_required_in_filename():
-    source = ds.AnnasArchive(base_url='https://annas.test')
-    book = 'a' * 32
-    path = '/slow_download/' + book + '/42/17'
-    with patch.object(source, '_request', side_effect=[
-        response(('<a href="' + path + '">Slow server</a>').encode()),
-        response(b'<a href="https://cdn.test/book.epub">Download</a>'),
-    ]) as get:
-        assert source.resolve(book) == ('https://cdn.test/book.epub', 'epub')
-        assert [c.args[0] for c in get.call_args_list] == ['/md5/' + book, path]
+        ds.ZLibrary().connect_browser('https://other.test', [], '')
 
 
 def test_zlib_cards_without_numeric_ids_are_not_deduplicated_together():
@@ -184,20 +160,6 @@ def test_book_id_must_match_entire_string():
         ds.download('zlib', 'abc.pdf\n', io.BytesIO())
 
 
-def test_annas_one_outer_wrapper_can_hold_multiple_records():
-    source = ds.AnnasArchive(base_url='https://annas.test')
-    document = (ROOT / 'tests/fixtures/annas_search.html').read_bytes()
-    document = document.replace(b'class="js-aarecord-list-outer"', b'class="record"')
-    document = b'<div class="js-aarecord-list-outer">' + document + b'</div>'
-    with patch.object(source._session, 'get', return_value=response(document)):
-        books = source.search('plato')
-    assert len(books) == 3
-    assert books[0]['title'] == 'Introduction to Testing'
-    assert books[1]['title'] == 'Advanced & Modern Testing'
-    assert books[0]['author'] == 'Jane Smith'
-    assert books[1]['author'] == 'Bob Jones; Alice Chen'
-
-
 def test_verified_catalogue_can_keep_protection_scripts():
     source = ds.ZLibrary(base_url='https://zlib.test')
     document = (ROOT / 'tests/fixtures/zlib_search.html').read_bytes()
@@ -214,18 +176,6 @@ def test_cover_fetch_does_not_navigate_connected_browser():
         assert ds.fetch_cover('libgen:covers/book.jpg') == (b'jpeg', 'image/jpeg')
     get.assert_called_once()
     source._browser_request.assert_not_called()
-
-
-def test_annas_lazy_cards_without_repeated_outer_wrapper():
-    source = ds.AnnasArchive(base_url='https://annas.test')
-    document = (ROOT / 'tests/fixtures/annas_search.html').read_bytes()
-    document = document.replace(b'class="js-aarecord-list-outer"', b'class="record"')
-    # Remove nested fixture comments before putting rows in one lazy comment.
-    import re
-    document = re.sub(rb'<!--.*?-->', b'', document, flags=re.S)
-    document = b'<div class="js-aarecord-list-outer"><!--' + document + b'--></div>'
-    with patch.object(source._session, 'get', return_value=response(document)):
-        assert len(source.search('plato')) == 3
 
 
 def test_one_crashing_source_does_not_hide_the_others(monkeypatch):
@@ -254,11 +204,11 @@ def test_failed_connect_keeps_the_working_session():
     import pytest
     from cps import discover_sources as ds
 
-    source = ds.AnnasArchive("https://annas-archive.gl")
-    source.connect_browser("https://annas-archive.gl",
-                           [{"name": "c", "value": "v", "domain": "annas-archive.gl"}], "UA")
+    source = ds.ZLibrary("https://zlib.test")
+    source.connect_browser("https://zlib.test",
+                           [{"name": "c", "value": "v", "domain": "zlib.test"}], "UA")
     with pytest.raises(ValueError):
-        source.connect_browser("https://annas-archive.gl", [], "UA", "q",
+        source.connect_browser("https://zlib.test", [], "UA", "q",
                                "<html><title>Just a moment...</title></html>")
     assert source._session.cookies.get("c") == "v"
 
@@ -290,10 +240,7 @@ def test_libgen_connection_retains_verification_mirror():
     assert len(urls) == 1 and urls[0].startswith("https://first.test/")
 
 
-def test_annas_reports_actual_shutdown_notice_on_search_404():
-    source = ds.AnnasArchive()
-    missing = response(status=404)
-    notice = response(b"<p>The end of Anna's Archive. We are locked out of our servers.</p>")
-    with patch.object(source._session, "get", side_effect=[missing, notice]):
-        with pytest.raises(ValueError, match="shutdown notice"):
-            source.search("plato")
+def test_retired_source_is_not_registered_or_downloadable():
+    assert "annas" not in ds.SOURCES
+    with pytest.raises(ValueError, match="Unknown book"):
+        ds.download("annas", "a" * 32, io.BytesIO())

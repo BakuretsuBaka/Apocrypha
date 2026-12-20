@@ -50,14 +50,10 @@ def search(query):
 @catalogue.route('/search')
 def search_md5():
     query = request.args.get('q', '')
-    # The shared endpoint exercises Anna's lazy commented cards and WeLib's
-    # native cards without real accounts or external services.
-    if 'welib' in query:
-        return ('<html><title>Books</title><body>'
-                '<div class="book-card"><a href="/md5/0123456789abcdef0123456789abcdef">'
-                '<h2>' + query + '</h2></a></div></body></html>')
-    fixture = (Path(__file__).parent / 'fixtures' / 'annas_search.html').read_text()
-    return '<html><title>Books</title><body><!--' + fixture.replace('-->', '').replace('<!--', '') + '--></body></html>'
+    return ('<html><title>Books</title><body>'
+            '<div class="book-card"><a href="/md5/0123456789abcdef0123456789abcdef">'
+            '<h2>' + query + '</h2></a></div></body></html>')
+
 
 @catalogue.route('/index.php')
 def libgen_search():
@@ -72,7 +68,6 @@ source_server, source_origin = start(catalogue)
 source = ds.ZLibrary(base_url=bad_origin)
 source._mirrors.append(source_origin)
 ds.SOURCES['zlib'] = source
-ds.SOURCES['annas'] = ds.AnnasArchive(base_url=source_origin)
 ds.SOURCES['welib'] = ds.WeLib(base_url=source_origin)
 ds.SOURCES['libgen'] = ds.LibraryGenesis(mirrors=[source_origin])
 os.environ['APOCRYPHA_DESKTOP'] = '1'
@@ -155,18 +150,15 @@ def run():
         detail = source._request('/book/1')
         assert 'Book details' in detail.text
         for source_id, query, selector, count in (
-                ("annas", "annas plato", "body", 3),
                 ("welib", "welib plato", ".book-card", 1),
                 ("libgen", "libgen plato", "#tablelibgen tr", 3)):
-            # Anna's results are deliberately in comments (body is the only
-            # visible element); capture must still recognize their presence.
             threading.Thread(target=close_after_loading,
                              args=(source_id, selector, 1), daemon=True).start()
             assert api.connect_source(source_id, query) == {"connected": True}, source_id
             provider = ds.SOURCES[source_id]
             assert len(provider.search(query)) == count, source_id
             assert len(provider.search(query + " new")) == count, source_id
-        print('NATIVE_SOURCE_OK: all four native source flows, placeholder fallback, cookie failure, first and subsequent searches, detail lookup', flush=True)
+        print('NATIVE_SOURCE_OK: all three native source flows, placeholder fallback, cookie failure, first and subsequent searches, detail lookup', flush=True)
     except BaseException as exc:
         outcome['error'] = repr(exc)
         print('NATIVE_SOURCE_FAILED:', repr(exc), flush=True)

@@ -55,3 +55,5 @@ Validation: 148 unit tests pass. A real Qt webview test using local fixtures and
 - The official Anna's Archive homepage currently publishes a shutdown notice and the search endpoint returns HTTP 404. Report that instead of guessing at replacement domains.
 - Live catalogue query for Plato returned 25 results each from Gutenberg, Internet Archive, and LibGen, plus one from Standard Ebooks. WeLib and Z-Library returned verification requirements. They need a human-completed session; no live authenticated download is claimed.
 - Validation: 166 automated tests, the real Qt webview smoke test covering all four browser-backed providers with synthetic catalogues, and the independent PDF library-import smoke test passed.
+
+**Retirement:** Anna’s Archive was removed from the provider registry, code, and active tests following the shutdown. Earlier observations above are historical.

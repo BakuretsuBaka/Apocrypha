@@ -57,7 +57,7 @@ def source_session(source_id):
             base = next((m for m in source._mirrors if m not in source._failed_mirrors), base)
         if not query:
             path = "/"
-        elif source_id in ("annas", "welib"):
+        elif source_id == "welib":
             path = "/search?" + urlencode({"q": query})
         elif source_id == "zlib":
             path = "/s/" + quote(query, safe="")

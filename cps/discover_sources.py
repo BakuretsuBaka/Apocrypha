@@ -8,7 +8,6 @@ never taken from the request.
 """
 
 import re
-import hashlib
 import zipfile
 import threading
 import time
@@ -51,8 +50,6 @@ def _check_page(response):
             b"diamwall", b"just a moment", b"ddos protection by",
             b"verify you are human")):
         raise ValueError("The source requires browser verification. Use Connect source in the desktop app.")
-    if b"the end of anna's archive" in sample and b"locked out of our servers" in sample:
-        raise ValueError("Anna's Archive has published a shutdown notice; its catalogue is unavailable.")
     if b"welcome to nginx" in title:
         raise ValueError("The mirror is serving an nginx placeholder instead of its catalogue.")
     url = getattr(response, "url", "")
@@ -532,182 +529,6 @@ class LibraryGenesis(BrowserSource):
         return "pdf"
 
 
-ANNAS_ARCHIVE_BASE = "https://annas-archive.gl"
-
-
-class AnnasArchive(BrowserSource):
-    name = "Anna's Archive"
-    id_pattern = re.compile(r"^[0-9a-f]{32}$")
-
-    def __init__(self, base_url=None):
-        self._init_session([base_url or ANNAS_ARCHIVE_BASE])
-
-    def search(self, query):
-        words = " ".join(re.findall(r"\w+", query))
-        if not words:
-            return []
-        try:
-            page = self._search_page(words, "/search", params={"q": words})
-        except requests.HTTPError as exc:
-            if exc.response is not None and exc.response.status_code == 404:
-                # The official site may replace the catalogue with a notice.
-                # Check that notice; do not silently swap to unofficial domains.
-                try:
-                    self._request("/")
-                except ValueError:
-                    raise
-                except requests.RequestException:
-                    pass
-            raise
-        # The site puts some result cards in HTML comments for lazy loading.
-        for comment in page.xpath("//comment()"):
-            if re.search(r"/md5/[0-9a-f]{32}", comment.text or ""):
-                for fragment in html.fragments_fromstring(comment.text):
-                    if not isinstance(fragment, str):
-                        comment.addprevious(fragment)
-        results = []
-        seen = set()
-        # A list-outer wrapper can contain the entire result list, not one
-        # record. Anchor each row at its title and stop before another MD5.
-        for title_link in page.xpath('//a[contains(@class, "js-vim-focus") and contains(@href, "/md5/")]'):
-            md5_match = re.search(r"/md5/([0-9a-f]{32})", title_link.get("href", ""))
-            if not md5_match:
-                continue
-            md5 = md5_match.group(1)
-            if md5 in seen:
-                continue
-            seen.add(md5)
-            item = title_link
-            for ancestor in title_link.iterancestors():
-                if ancestor.tag in ("body", "html"):
-                    break
-                ids = {match.group(1) for href in ancestor.xpath('.//a/@href')
-                       for match in [re.search(r"/md5/([0-9a-f]{32})", href)] if match}
-                if len(ids) > 1:
-                    break
-                item = ancestor
-
-            cover = (item.xpath('.//img/@data-src | .//img/@src') or [""])[0]
-            cover = urljoin(self._base + "/", cover) if cover else ""
-            title = title_link.text_content().strip()
-
-            author = ""
-            publisher = ""
-            for a in item.xpath('.//a[starts-with(@href, "/search?q=")]'):
-                inner = html.tostring(a, encoding="unicode")
-                if "user-edit" in inner and not author:
-                    author = a.text_content().strip()
-                elif "company" in inner and not publisher:
-                    publisher = a.text_content().strip()
-
-            meta_divs = item.xpath(
-                './/div[contains(@class, "text-gray-800") '
-                'and contains(@class, "text-sm")]'
-            )
-            meta_text = meta_divs[0].text_content() if meta_divs else ""
-            language, extension, size, year = self._parse_meta(meta_text)
-
-            results.append({
-                "id": md5,
-                "title": html_unescape(title) or "Untitled",
-                "author": html_unescape(author),
-                "year": year,
-                "cover": cover,
-                "page": self._base + "/md5/" + md5,
-                "extension": extension,
-                "size": size,
-                "language": language,
-                "publisher": publisher,
-            })
-        return results
-
-    @staticmethod
-    def _parse_meta(text):
-        """Parse '✅ English [en] · PDF · 1.7MB · 2000 · ...'."""
-        language = ""
-        extension = ""
-        size = ""
-        year = ""
-        for part in (p.strip() for p in (text or "").split("·")):
-            if not part:
-                continue
-            lang_match = re.search(
-                r"(?:✅\s*)?([A-Za-z][A-Za-z ()-]*)\s*\[(\w+)\]", part
-            )
-            if lang_match and not language:
-                language = lang_match.group(1).strip()
-                continue
-            if re.match(r"^[A-Z]{2,5}$", part):
-                extension = part.lower()
-                continue
-            if re.match(r"^[\d.]+\s*[KMG]?B$", part, re.I):
-                size = part
-                continue
-            if re.match(r"^\d{4}$", part):
-                year = part
-                continue
-        return language, extension, size, year
-
-    def resolve(self, book_id):
-        return next(self.download_links(book_id))
-
-    def download_links(self, book_id):
-        log.info("Resolving Anna's Archive MD5: %s", book_id)
-        detail = html.fromstring(self._request("/md5/" + book_id).content)
-        # Server indexes and path components vary by record. Follow the links
-        # advertised for this record rather than inventing slow_download URLs.
-        paths = []
-        for href in detail.xpath("//a/@href"):
-            parsed = urlparse(urljoin(self._base, href))
-            if (parsed.netloc == urlparse(self._base).netloc
-                    and parsed.path.startswith("/slow_download/" + book_id + "/")):
-                path = parsed.path + ("?" + parsed.query if parsed.query else "")
-                if path not in paths:
-                    paths.append(path)
-        if not paths:
-            raise ValueError("Anna's Archive did not provide a download link for this book.")
-        last_exc = None
-        offered = set()
-        for path in paths:
-            try:
-                resp = self._request(path)
-                page = html.fromstring(resp.content)
-                for anchor in page.xpath("//a[@href]"):
-                    href = anchor.get("href")
-                    if (
-                        urlparse(href).scheme in ("http", "https")
-                        and urlparse(href).netloc != urlparse(self._base).netloc
-                        and (book_id in href or "download" in anchor.text_content().lower())
-                        and "annas-archive" not in (urlparse(href).hostname or "")
-                    ):
-                        ext = self._extension_from_url(href)
-                        if href not in offered:
-                            offered.add(href)
-                            yield href, ext
-            except (requests.RequestException, ValueError) as exc:
-                log.info("Anna's Archive download server failed: %s", failure_reason(exc))
-                last_exc = exc
-                continue
-        if offered:
-            return
-        if last_exc:
-            raise last_exc
-        raise ValueError(
-            "Anna's Archive did not provide a download link for this book."
-        )
-
-    @staticmethod
-    def _extension_from_url(url):
-        path = urlparse(url).path
-        ext_match = re.search(r"\.(\w{2,5})$", path)
-        if ext_match:
-            ext = ext_match.group(1).lower()
-            if ext in ("pdf", "epub", "djvu", "mobi", "azw3", "fb2",
-                        "txt", "cbr", "cbz"):
-                return ext
-        return "pdf"
-
-
 ZLIB_BASE = "https://z-library.sk"
 
 
@@ -882,7 +703,6 @@ SOURCES = {
     "gutenberg": Gutenberg(),
     "archive": InternetArchive(),
     "libgen": LibraryGenesis(),
-    "annas": AnnasArchive(),
     "zlib": ZLibrary(),
     "welib": WeLib(),
 }
@@ -967,25 +787,15 @@ def download(source_id, book_id, target):
     if source is None or not source.id_pattern.fullmatch(book_id or "") or ".." in book_id:
         raise ValueError("Unknown book.")
     log.info("Downloading %s/%s", source_id, book_id)
-    if isinstance(source, AnnasArchive):
-        candidates = source.download_links(book_id)
-    else:
-        candidates = [source.resolve(book_id)]
-    last_error = None
-    for url, extension in candidates:
-        target.seek(0)
-        target.truncate()
-        try:
-            return _receive_book(source, book_id, url, extension, target)
-        except (ValueError, requests.RequestException) as exc:
-            last_error = exc
-    raise last_error or ValueError("The source offered no downloadable file.")
+    url, extension = source.resolve(book_id)
+    target.seek(0)
+    target.truncate()
+    return _receive_book(source, url, extension, target)
 
 
-def _receive_book(source, book_id, url, extension, target):
+def _receive_book(source, url, extension, target):
     stream_fn = getattr(source, "stream", None)
     ctx = stream_fn(url) if stream_fn else _get(url, stream=True)
-    checksum = hashlib.md5() if isinstance(source, AnnasArchive) else None
     with ctx as response:
         content_type = response.headers.get("Content-Type", "").lower()
         if "text/html" in content_type or "application/xhtml" in content_type:
@@ -993,8 +803,6 @@ def _receive_book(source, book_id, url, extension, target):
         for chunk in response.iter_content(64 * 1024):
             if target.tell() + len(chunk) > MAX_BYTES:
                 raise ValueError("The file is too large.")
-            if checksum is not None:
-                checksum.update(chunk)
             target.write(chunk)
     if not target.tell():
         raise ValueError("The source returned an empty file.")
@@ -1003,8 +811,6 @@ def _receive_book(source, book_id, url, extension, target):
     prefix = target.read(1024)
     if prefix.lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith((b"<!doctype html", b"<html", b"<head", b"<body")):
         raise ValueError("The source returned a web page. Open the book listing to check download availability.")
-    if checksum is not None and checksum.hexdigest() != book_id:
-        raise ValueError("The downloaded file does not match the selected edition.")
     # Signed links can omit the real suffix or end in a script name.
     if b"%PDF-" in prefix[:1024]:
         return "pdf"

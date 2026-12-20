@@ -10,8 +10,8 @@ from source_browser import SourceBrowser, matches_search
 
 
 @pytest.mark.parametrize('url,source,query,expected', [
-    ('https://annas.test/search?q=plato&check=1', 'annas', 'plato', True),
-    ('https://annas.test/login?q=plato', 'annas', 'plato', False),
+    ('https://welib.test/search?q=plato&check=1', 'welib', 'plato', True),
+    ('https://welib.test/login?q=plato', 'welib', 'plato', False),
     ('https://zlib.test/s/plato%20works', 'zlib', 'plato works', True),
     ('https://zlib.test/s/aristotle', 'zlib', 'plato', False),
     ('https://libgen.test/index.php?req=plato', 'libgen', 'plato', True),
@@ -25,7 +25,7 @@ def test_api_refuses_external_main_window():
     api._window = Mock()
     api._window.get_current_url.return_value = 'https://other.test/discover'
     with patch('source_browser.requests.get', side_effect=AssertionError('No IPC allowed')):
-        assert 'error' in api.connect_source('annas', 'plato')
+        assert 'error' in api.connect_source('welib', 'plato')
 
 
 def test_closing_keeps_browser_alive_when_cookie_export_fails():

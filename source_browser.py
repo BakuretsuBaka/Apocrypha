@@ -21,28 +21,40 @@ def matches_search(url, source_id, query):
         return unquote(parsed.path).rstrip("/") == "/s/" + query
     key = "q" if source_id in ("annas", "welib") else "req"
     path = "/search" if source_id in ("annas", "welib") else "/index.php"
-    return parsed.path == path and parse_qs(parsed.query).get(key, [""])[0] == query
+    return parsed.path.rstrip("/") == path and parse_qs(parsed.query).get(key, [""])[0] == query
 
 
 # Strip large scripts and styles, preserving result comments and custom cards.
 # This also avoids sending a site's inline scripts through the local IPC API.
-READ_PAGE = """(function() {
+READ_PAGE = r"""(function() {
   var root = document.documentElement.cloneNode(true);
-  root.querySelectorAll('script,style,link,meta').forEach(function(n) { n.remove(); });
+  root.querySelectorAll('script,style,link,meta:not([charset])').forEach(function(n) { n.remove(); });
+  // Anna’s Archive has used HTML comments for lazy result rows.
+  var walker = document.createTreeWalker(document.documentElement, 128);
+  var commented = 0;
+  while (walker.nextNode()) {
+    if (/\/md5\/[0-9a-f]{32}/i.test(walker.currentNode.nodeValue || '')) commented++;
+  }
   return {url: location.href, title: document.title, ready: document.readyState,
           document: root.outerHTML, user_agent: navigator.userAgent,
-          count: document.querySelectorAll('z-bookcard,a[href*="/md5/"],#tablelibgen tr').length};
+          count: document.querySelectorAll('z-bookcard,a[href*="/md5/"],#tablelibgen tr,.book-card').length + commented};
 })()"""
 
 
 def page_problem(snapshot):
     title = (snapshot.get("title") or "").lower()
-    if "welcome to nginx" in title:
+    document = (snapshot.get("document") or "").lower()
+    if "the end of anna's archive" in document and "locked out of our servers" in document:
+        return "shutdown"
+    if any(word in title for word in ("welcome to nginx", "404 not found", "502 bad gateway",
+                                     "503 service unavailable", "this site can’t be reached",
+                                     "this site can't be reached", "problem loading page")):
         return "placeholder"
     if any(word in title for word in ("ddos-guard", "diamwall", "checking your browser",
                                       "verifying your browser", "just a moment", "verify you are human")):
         return "verification"
-    if "/login" in urlparse(snapshot.get("url", "")).path:
+    if any(part in urlparse(snapshot.get("url", "")).path.lower().split("/")
+           for part in ("login", "signin", "sign-in")):
         return "login"
     return None
 
@@ -122,24 +134,39 @@ class SourceBrowser:
                 pass
             self._stop.wait(.4)
 
-    def _approved(self, view, url):
+    @staticmethod
+    def _same_origin(url, origin):
         parsed = urlparse(url)
-        return "{}://{}".format(parsed.scheme, parsed.netloc) in view.info["mirrors"]
+        return "{}://{}".format(parsed.scheme, parsed.netloc) == origin
 
-    def _snapshot(self, view, timeout=8):
+    def _approved(self, view, url):
+        return any(self._same_origin(url, origin) for origin in view.info["mirrors"])
+
+    def _snapshot(self, view, timeout=15, expected_url=None):
         deadline = time.monotonic() + timeout
         previous = None
-        while time.monotonic() < deadline:
-            snapshot = view.window.evaluate_js(READ_PAGE)
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            try:
+                snapshot = view.window.evaluate_js(READ_PAGE)
+            except Exception:
+                # The document can be replaced while the native JS call is in flight.
+                self._stop.wait(.3)
+                continue
             if isinstance(snapshot, dict) and snapshot.get("ready") == "complete":
-                path = urlparse(snapshot.get("url", "")).path
+                actual_url = snapshot.get("url", "")
+                problem = page_problem(snapshot)
+                if expected_url and not problem and not self._same_navigation(expected_url, actual_url):
+                    self._stop.wait(.3)
+                    continue
+                path = urlparse(actual_url).path
                 is_search = path.startswith("/s/") or path in ("/search", "/index.php")
                 document = snapshot.get("document", "").lower()
                 has_empty_result = any(text in document for text in (
-                    "no results", "nothing found", "no books found", "no matches found"))
+                    "no results", "nothing found", "no books found", "no matches found",
+                    "0 results", "0 books found", "no search results", "no items found"))
                 # Hidden webviews throttle JS timers. readyState=complete can
                 # precede hydrated cards by a second or more.
-                if is_search and not snapshot.get("count") and not has_empty_result and not page_problem(snapshot):
+                if is_search and not snapshot.get("count") and not has_empty_result and not problem:
                     self._stop.wait(.3)
                     continue
                 signature = (snapshot.get("url"), snapshot.get("count"), len(snapshot.get("document", "")))
@@ -149,23 +176,43 @@ class SourceBrowser:
             self._stop.wait(.3)
         raise ValueError("The source page has not finished loading. Open the source and try again.")
 
+    @staticmethod
+    def _same_navigation(expected, actual):
+        a, b = urlparse(expected), urlparse(actual)
+        if a.path.rstrip("/") != b.path.rstrip("/"):
+            return False
+        # Sites can append tracking or verification parameters, but must not
+        # return an old search or a different book.
+        expected_params = parse_qs(a.query, keep_blank_values=True)
+        actual_params = parse_qs(b.query, keep_blank_values=True)
+        return all(actual_params.get(key) == value for key, value in expected_params.items())
+
+    def _navigate(self, view, url):
+        view.window.load_url(url)
+        if not view.window.events.loaded.wait(25):
+            raise ValueError("The source page timed out. Reconnect this source.")
+        return self._snapshot(view, expected_url=url)
+
     def _execute(self, job):
         result = {"error": "Reconnect this source before searching."}
         view = self._views.get(job.get("source"))
         try:
             if view is not None and not view.connecting and self._approved(view, job["url"]):
                 with view.lock:
-                    view.window.load_url(job["url"])
-                    if not view.window.events.loaded.wait(30):
-                        raise ValueError("The source page timed out. Reconnect this source.")
-                    snapshot = self._snapshot(view)
+                    snapshot = self._navigate(view, job["url"])
                     if not self._approved(view, snapshot["url"]):
                         raise ValueError("The source redirected outside its configured domains. Reconnect it.")
                     problem = page_problem(snapshot)
                     if problem:
-                        view.window.show()
+                        if problem == "shutdown":
+                            raise ValueError("Anna's Archive has published a shutdown notice; its catalogue is unavailable.")
+                        if problem == "placeholder":
+                            raise ValueError("The source is unavailable. Reconnect to try a working mirror.")
+                        # Reopen through Connect source so the refreshed session is
+                        # actually exported; an unsolicited view would just hide on close.
                         raise ValueError("The source requires verification or sign-in again. Use Connect source.")
-                    result = {"url": snapshot["url"], "document": snapshot["document"]}
+                    result = {"url": snapshot["url"], "document": snapshot["document"],
+                              "cookies": self._cookies(view)}
         except ValueError as exc:
             result = {"error": str(exc)}
         except Exception as exc:
@@ -177,8 +224,9 @@ class SourceBrowser:
             pass
 
     def connect_source(self, source_id, query):
-        if (self._window is None or urlparse(self._window.get_current_url() or "").netloc
-                != urlparse(self._origin).netloc):
+        current = urlparse(self._window.get_current_url() or "") if self._window else urlparse("")
+        if ("{}://{}".format(current.scheme, current.netloc) != self._origin
+                or current.path.rstrip("/") != "/discover"):
             return {"error": "Open Find books before connecting a source."}
         if source_id not in ("annas", "zlib", "libgen", "welib"):
             return {"error": "Unknown source."}
@@ -221,10 +269,12 @@ class SourceBrowser:
             view.result = {}
             view.mirror_index = 0
             with view.lock:
-                view.window.load_url(info["url"])
                 view.window.show()
+                view.window.load_url(info["url"])
         if not view.done.wait(600):
-            return {"error": "Connection timed out. Close the source window and try again."}
+            view.connecting = False
+            view.window.hide()
+            return {"error": "Connection timed out. Reopen Connect source and try again."}
         return view.result
 
     def _skip_placeholder(self, view):
@@ -284,19 +334,35 @@ class SourceBrowser:
 
     def _capture(self, view):
         try:
-            view.window.hide()
+            # Capture before hiding: WKWebView and Qt throttle suspended views,
+            # and search results may still be hydrating.
             with view.lock:
                 snapshot = self._snapshot(view)
                 if not self._approved(view, snapshot["url"]):
                     raise ValueError("Return to the source's search page before closing this window.")
                 problem = page_problem(snapshot)
+                if problem == "shutdown":
+                    raise ValueError("Anna's Archive has published a shutdown notice; its catalogue is unavailable.")
                 if problem == "placeholder":
                     raise ValueError("No working mirror was found. The source is unavailable.")
                 if problem:
                     raise ValueError("Finish verification or sign-in before closing the source window.")
+                query = view.info["query"]
+                if query and not matches_search(snapshot["url"], view.source_id, query):
+                    # Normal sign-in can return the user to the account/home
+                    # page. Load the originally requested search in the same
+                    # verified browser, never treat a landing page as results.
+                    current_base = "{}://{}".format(urlparse(snapshot["url"]).scheme,
+                                                   urlparse(snapshot["url"]).netloc)
+                    target = next((candidate for candidate in view.info.get("candidates", [view.info["url"]])
+                                   if self._same_origin(candidate, current_base)), view.info["url"])
+                    snapshot = self._navigate(view, target)
+                    if not self._approved(view, snapshot["url"]) or page_problem(snapshot):
+                        raise ValueError("Finish verification or sign-in before closing the source window.")
+                    if not matches_search(snapshot["url"], view.source_id, query):
+                        raise ValueError("Return to the requested search page before closing this window.")
                 cookies = self._cookies(view)
                 parsed = urlparse(snapshot["url"])
-                query = view.info["query"]
                 payload = {"base": "{}://{}".format(parsed.scheme, parsed.netloc),
                            "cookies": cookies, "user_agent": snapshot.get("user_agent", ""),
                            "query": query if matches_search(snapshot["url"], view.source_id, query) else "",
@@ -310,5 +376,10 @@ class SourceBrowser:
             log.warning("Source handoff failed (%s)", type(exc).__name__)
             view.result = {"error": "Could not transfer the source page. Please reconnect the source."}
         finally:
+            view.connecting = False
+            try:
+                view.window.hide()
+            except Exception:
+                pass
             view.capturing = False
             view.done.set()

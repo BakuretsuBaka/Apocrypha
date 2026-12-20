@@ -55,7 +55,9 @@ def source_session(source_id):
         base = source._connect_base
         if base in source._failed_mirrors:
             base = next((m for m in source._mirrors if m not in source._failed_mirrors), base)
-        if source_id in ("annas", "welib"):
+        if not query:
+            path = "/"
+        elif source_id in ("annas", "welib"):
             path = "/search?" + urlencode({"q": query})
         elif source_id == "zlib":
             path = "/s/" + quote(query, safe="")
@@ -73,11 +75,11 @@ def source_session(source_id):
     if not isinstance(data, dict):
         abort(400)
     try:
+        transport = (lambda url, params=None: broker.request(source_id, url, params=params)
+                     ) if data.get("browser_transport") else None
         source.connect_browser(data["base"], data.get("cookies", []),
                                data.get("user_agent", ""), data.get("query", ""),
-                               data.get("document", ""))
-        if data.get("browser_transport"):
-            source._browser_request = lambda url, params=None: broker.request(source_id, url, params=params)
+                               data.get("document", ""), browser_request=transport)
     except (ValueError, KeyError, TypeError) as exc:
         return jsonify(error=str(exc)), 400
     return jsonify(connected=True)

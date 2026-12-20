@@ -261,3 +261,39 @@ def test_failed_connect_keeps_the_working_session():
         source.connect_browser("https://annas-archive.gl", [], "UA", "q",
                                "<html><title>Just a moment...</title></html>")
     assert source._session.cookies.get("c") == "v"
+
+
+def test_invalid_cookie_import_leaves_previous_session_intact():
+    source = ds.ZLibrary(base_url="https://zlib.test")
+    source.connect_browser("https://zlib.test", [{"name": "session", "value": "valid"}], "UA")
+    with pytest.raises(ValueError, match="Invalid source session"):
+        source.connect_browser("https://zlib.test", [{"name": "session"}], "Other UA")
+    assert source._session.cookies.get_dict() == {"session": "valid"}
+    assert source._session.headers["User-Agent"] == "UA"
+
+
+def test_native_navigation_refreshes_download_session_cookies():
+    source = ds.WeLib(base_url="https://welib.test")
+    res = response(b"<html>Results</html>", url="https://welib.test/search?q=plato")
+    res._apocrypha_cookies = [{"name": "session", "value": "refreshed", "domain": "welib.test"},
+                             {"name": "foreign", "value": "no", "domain": "other.test"}]
+    source.connect_browser("https://welib.test", [], "UA", browser_request=Mock(return_value=res))
+    source._request("/search", params={"q": "plato"})
+    assert source._session.cookies.get_dict() == {"session": "refreshed"}
+
+
+def test_libgen_connection_retains_verification_mirror():
+    source = ds.LibraryGenesis(mirrors=["https://first.test", "https://second.test"])
+    with patch.object(ds.requests, "get", side_effect=lambda url, **kw: response(
+            b"<title>Verify you are human</title>" if "first" in url else b"<title>Welcome to nginx!</title>")):
+        urls = source.connection_urls("plato")
+    assert len(urls) == 1 and urls[0].startswith("https://first.test/")
+
+
+def test_annas_reports_actual_shutdown_notice_on_search_404():
+    source = ds.AnnasArchive()
+    missing = response(status=404)
+    notice = response(b"<p>The end of Anna's Archive. We are locked out of our servers.</p>")
+    with patch.object(source._session, "get", side_effect=[missing, notice]):
+        with pytest.raises(ValueError, match="shutdown notice"):
+            source.search("plato")

@@ -73,9 +73,50 @@ def test_close_hides_window_even_when_capture_fails():
     view = _View('libgen', {})
     view.window = Mock()
     def fail(_):
-        view.window.hide.assert_called_once()
+        view.window.hide.assert_not_called()
         raise ValueError('Mirror unavailable')
     with patch.object(api, '_snapshot', side_effect=fail):
         assert api._on_closing(view) is False
         assert view.done.wait(2)
     assert view.result == {'error': 'Mirror unavailable'}
+    view.window.hide.assert_called_once()
+    assert not view.connecting
+
+
+def test_login_landing_page_recovers_original_query_before_capture():
+    from source_browser import _View
+    origin = "https://welib.test"
+    info = {"url": origin + "/search?q=plato", "mirrors": [origin], "query": "plato"}
+    view = _View("welib", info)
+    view.window = Mock()
+    view.window.get_cookies.return_value = []
+    api = SourceBrowser(1234, "test-secret")
+    with patch.object(api, "_snapshot", return_value={"url": origin + "/account", "title": "Account"}), \
+         patch.object(api, "_navigate", return_value={"url": info["url"], "title": "Books", "document": "<html>Results</html>"}) as nav, \
+         patch.object(api, "_post") as post:
+        api._capture(view)
+    nav.assert_called_once_with(view, info["url"])
+    assert view.result == {"connected": True}
+    assert post.call_args.args[1]["query"] == "plato"
+    view.window.hide.assert_called_once()
+
+
+def test_stale_search_and_different_book_are_not_same_navigation():
+    assert not SourceBrowser._same_navigation("https://source.test/search?q=new", "https://source.test/search?q=old")
+    assert not SourceBrowser._same_navigation("https://source.test/md5/one", "https://source.test/md5/two")
+    assert SourceBrowser._same_navigation("https://source.test/search?q=Plato", "https://source.test/search?q=Plato&extra=1")
+
+
+def test_reverification_does_not_open_untracked_window():
+    from source_browser import _View
+    api = SourceBrowser(1234, "test-secret")
+    view = _View("welib", {"mirrors": ["https://welib.test"]})
+    view.connecting = False
+    view.window = Mock()
+    api._views["welib"] = view
+    job = {"source": "welib", "url": "https://welib.test/search?q=plato", "id": "request-id"}
+    with patch.object(api, "_navigate", return_value={"url": job["url"], "title": "Verify you are human"}), \
+         patch.object(api, "_post") as post:
+        api._execute(job)
+    view.window.show.assert_not_called()
+    assert "Connect source" in post.call_args.args[1]["result"]["error"]

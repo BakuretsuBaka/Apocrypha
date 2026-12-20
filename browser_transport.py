@@ -35,6 +35,7 @@ class BrowserTransport:
             response.url = result.get("url") or url
             response._content = result.get("document", "").encode("utf-8")
             response.encoding = "utf-8"
+            response._apocrypha_cookies = result.get("cookies", [])
             return response
         finally:
             with self._lock:
@@ -55,7 +56,7 @@ class BrowserTransport:
     def complete(self, job_id, result):
         with self._lock:
             state = self._pending.get(job_id)
-            if state is None:
+            if state is None or state["event"].is_set():
                 return False
             state["result"] = result
             state["event"].set()

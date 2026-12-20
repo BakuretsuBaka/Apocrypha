@@ -29,7 +29,7 @@
 {% endif %}
 {% if desktop_mode %}
 <div class="mb-3">
-  <p class="text-muted">{{_('If a source asks for verification or an account, connect it here. Finish verification or sign-in, then close the source window to return.')}}</p>
+  <p class="text-muted">{{_('Connect a source to complete verification or sign-in. Close its window when finished; Apocrypha will resume your search.')}}</p>
   {% for key in ['libgen', 'annas', 'zlib', 'welib'] %}
   {% if key in chosen %}<button type="button" class="btn btn-sm btn-default source-connect" data-source="{{ key }}">{{_('Connect source')}}: {{ sources[key].name }}</button>{% endif %}
   {% endfor %}
@@ -66,22 +66,24 @@ document.querySelectorAll('.source-connect').forEach(function(button) {
     }
     // Use what is typed now, not the query of the last page load.
     var typed = (document.querySelector('.discover-form input[name=q]').value || '').trim();
-    if (!typed) {
-      status.textContent = {{_('Enter a title or author first, then connect the source.')|tojson}};
-      return;
-    }
-    button.disabled = true;
+    var connectButtons = document.querySelectorAll('.source-connect');
+    connectButtons.forEach(function(el) { el.disabled = true; });
     status.textContent = {{_('Finish verification or sign-in in the source window, then close it.')|tojson}};
     window.pywebview.api.connect_source(button.dataset.source, typed).then(function(result) {
       if (result.connected) {
-        document.querySelector('.discover-form').submit();  // keeps the chosen sources
+        if (typed) {
+          document.querySelector('.discover-form').submit();  // keeps the chosen sources
+          return;
+        }
+        status.textContent = {{_('Source connected. Enter a search to find books.')|tojson}};
+        connectButtons.forEach(function(el) { el.disabled = false; });
         return;
       }
       status.textContent = result.error || {{_('Could not connect the source.')|tojson}};
-      button.disabled = false;
+      connectButtons.forEach(function(el) { el.disabled = false; });
     }).catch(function() {
       status.textContent = {{_('Could not connect the source.')|tojson}};
-      button.disabled = false;
+      connectButtons.forEach(function(el) { el.disabled = false; });
     });
   });
 });

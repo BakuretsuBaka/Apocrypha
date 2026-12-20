@@ -45,3 +45,13 @@ The initial cookie-copy approach did not establish a working persistent connecti
 Connected source searches and HTML detail lookups now stay in a retained native webview. Closing the connection window hides it, and authenticated local IPC carries subsequent page requests and responses. Failed cookie export no longer prevents search handoff. The desktop Tornado adapter services requests concurrently so a search waiting for its webview does not block the IPC needed to complete it. Native snapshots wait for hydrated result cards, and connection windows rotate past nginx placeholder mirrors. Anna’s Archive records are parsed individually even when one list wrapper contains several books.
 
 Validation: 148 unit tests pass. A real Qt webview test using local fixtures and the actual Tornado adapter verifies mirror fallback, failed cookie export, a first search, a second query through the library HTTP server, and a book-detail lookup. The release workflow also runs this native test on both macOS architectures and Windows. These fixture tests do not establish that an external source is available or that its file-download endpoint accepts a session.
+
+## Connection reliability follow-up (2026-12-20)
+
+- Capture the requested search while the native window is still visible; if sign-in returns to an account page, resume the original search before importing the session.
+- Reject stale navigation, detect empty or unavailable pages, account for lazy comment-based cards, and keep the provider window behind the authenticated IPC interface.
+- Allow connecting before entering a query, retain browser-verification mirrors in LibGen's candidate list, and refresh provider-scoped cookies after browser navigation for subsequent file requests.
+- A failed cookie export does not block the native search flow, and malformed session imports leave the previous working session unchanged.
+- The official Anna's Archive homepage currently publishes a shutdown notice and the search endpoint returns HTTP 404. Report that instead of guessing at replacement domains.
+- Live catalogue query for Plato returned 25 results each from Gutenberg, Internet Archive, and LibGen, plus one from Standard Ebooks. WeLib and Z-Library returned verification requirements. They need a human-completed session; no live authenticated download is claimed.
+- Validation: 166 automated tests, the real Qt webview smoke test covering all four browser-backed providers with synthetic catalogues, and the independent PDF library-import smoke test passed.

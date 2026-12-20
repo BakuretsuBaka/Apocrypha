@@ -51,8 +51,14 @@ def _check_page(response):
             b"diamwall", b"just a moment", b"ddos protection by",
             b"verify you are human")):
         raise ValueError("The source requires browser verification. Use Connect source in the desktop app.")
-    if b"welcome to nginx" in sample:
+    if b"the end of anna's archive" in sample and b"locked out of our servers" in sample:
+        raise ValueError("Anna's Archive has published a shutdown notice; its catalogue is unavailable.")
+    if b"welcome to nginx" in title:
         raise ValueError("The mirror is serving an nginx placeholder instead of its catalogue.")
+    url = getattr(response, "url", "")
+    if isinstance(url, str) and any(part in urlparse(url).path.lower().split("/")
+                                   for part in ("login", "signin", "sign-in")):
+        raise ValueError("The source requires sign-in. Use Connect source in the desktop app.")
     response.raise_for_status()
 
 
@@ -90,6 +96,15 @@ class BrowserSource:
             if self._browser_request is not None:
                 response = self._browser_request(self._base + path, params=kwargs.get("params"))
                 _check_page(response)
+                parsed = urlparse(response.url or self._base)
+                origin = "{}://{}".format(parsed.scheme, parsed.netloc)
+                if origin in self._mirrors:
+                    # Navigation can refresh the site's cookies or move to
+                    # another approved mirror; keep file requests in sync.
+                    self._base = self._connect_base = origin
+                    cookies = getattr(response, "_apocrypha_cookies", None)
+                    if isinstance(cookies, list) and cookies:
+                        self._session.cookies = self._scoped_cookies(origin, cookies)
                 return response
             last_exc = None
             verification_exc = None
@@ -103,9 +118,11 @@ class BrowserSource:
                     return resp
                 except (requests.RequestException, ValueError) as exc:
                     log.warning("%s mirror %s: %s", self.name, base, failure_reason(exc))
-                    if isinstance(exc, ValueError) and "verification" in str(exc).lower():
-                        verification_exc = exc
-                        self._connect_base = base
+                    if isinstance(exc, ValueError) and any(word in str(exc).lower() for word in ("verification", "sign-in")):
+                        if verification_exc is None:
+                            verification_exc = exc
+                            self._connect_base = base
+                        self._failed_mirrors.discard(base)
                     else:
                         self._failed_mirrors.add(base)
                     last_exc = exc
@@ -121,15 +138,14 @@ class BrowserSource:
             return html.fromstring(response.content.decode("utf-8"))
         return html.fromstring(response.content)
 
-    def connect_browser(self, base, cookies, user_agent, query="", document=""):
+    def connect_browser(self, base, cookies, user_agent, query="", document="", browser_request=None):
         """Accept only this provider's cookies, from the authenticated desktop IPC."""
         if base not in self._mirrors:
             raise ValueError("Unknown source domain.")
         if (not isinstance(cookies, list) or not all(isinstance(c, dict) for c in cookies)
                 or not all(isinstance(value, str) for value in (user_agent, query, document))):
             raise ValueError("Invalid source session.")
-        host = urlparse(base).hostname
-        if query and document:
+        if document:
             if len(document.encode("utf-8")) > 16 * 1024 * 1024:
                 raise ValueError("Source page is too large.")
 
@@ -139,25 +155,35 @@ class BrowserSource:
                 def raise_for_status(self):
                     pass
             _check_page(Page())
+        # Validate a complete replacement before touching the working session.
+        imported = self._scoped_cookies(base, cookies)
         with self._lock:
             self._base = base
             self._connect_base = base
-            self._session.cookies.clear()
-            for cookie in cookies:
-                domain = cookie.get("domain", "").lstrip(".") or host
-                if host != domain and not host.endswith("." + domain):
-                    continue
-                # Do not accept cookies scoped to a public suffix such as .sk.
-                if "." not in domain:
-                    continue
-                self._session.cookies.set(cookie["name"], cookie["value"], domain=domain,
-                                          path=cookie.get("path") or "/",
-                                          secure=bool(cookie.get("secure", True)))
+            self._failed_mirrors.discard(base)
+            self._session.cookies = imported
             if user_agent:
                 self._session.headers["User-Agent"] = user_agent
-            self._browser_search = None
-            if query and document:
-                self._browser_search = (query, time.monotonic(), document)
+            self._browser_search = (query, time.monotonic(), document) if query and document else None
+            self._browser_request = browser_request
+
+    @staticmethod
+    def _scoped_cookies(base, cookies):
+        host = urlparse(base).hostname
+        imported = requests.cookies.RequestsCookieJar()
+        for cookie in cookies:
+            if not isinstance(cookie, dict):
+                raise ValueError("Invalid source session.")
+            name, value = cookie.get("name"), cookie.get("value")
+            domain, path = cookie.get("domain", ""), cookie.get("path") or "/"
+            if not all(isinstance(item, str) for item in (name, value, domain, path)) or not name:
+                raise ValueError("Invalid source session.")
+            domain = domain.lstrip(".").lower() or host
+            if (host != domain and not host.endswith("." + domain)) or "." not in domain:
+                continue
+            imported.set(name, value, domain=domain, path=path,
+                         secure=bool(cookie.get("secure", True)))
+        return imported
 
     def stream(self, url):
         with self._lock:
@@ -356,24 +382,29 @@ class LibraryGenesis(BrowserSource):
         }
 
     def connection_urls(self, words):
-        # Probe the exact URL the webview will load. Some mirrors serve the
-        # nginx landing page for one query-string layout and books for another.
-        path = "/index.php?" + urlencode(self.search_params(words), doseq=True)
-        bases = [self._base] + [m for m in self._mirrors if m != self._base]
+        path = "/index.php?" + urlencode(self.search_params(words), doseq=True) if words else "/"
+        bases = [self._connect_base] + [m for m in self._mirrors if m != self._connect_base]
 
         def probe(base):
             try:
-                response = requests.get(base + path, headers=HEADERS, timeout=(6, 15))
+                response = requests.get(base + path, headers=HEADERS, timeout=(3, 5))
                 _check_page(response)
                 page = html.fromstring(response.content)
                 if page.xpath('//table[@id="tablelibgen"] | //form[.//*[@name="req"]]'):
-                    return base + path
-            except (requests.RequestException, ValueError, etree.ParserError):
+                    return 0, base + path
+            except ValueError as exc:
+                if any(word in str(exc).lower() for word in ("verification", "sign-in")):
+                    return 1, base + path
+            except (requests.RequestException, etree.ParserError):
                 pass
-            return None
+            return 2, base + path
 
         with ThreadPoolExecutor(max_workers=len(bases)) as pool:
-            return [url for url in pool.map(probe, bases) if url]
+            candidates = list(pool.map(probe, bases))
+        # A browser challenge is a valid connection candidate, not a dead
+        # mirror. If HTTP probes all fail, the native browser can still try.
+        reachable = [(priority, url) for priority, url in candidates if priority < 2]
+        return [url for _, url in sorted(reachable or candidates, key=lambda x: x[0])]
 
     def search(self, query):
         words = " ".join(re.findall(r"\w+", query))
@@ -515,7 +546,19 @@ class AnnasArchive(BrowserSource):
         words = " ".join(re.findall(r"\w+", query))
         if not words:
             return []
-        page = self._search_page(words, "/search", params={"q": words})
+        try:
+            page = self._search_page(words, "/search", params={"q": words})
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                # The official site may replace the catalogue with a notice.
+                # Check that notice; do not silently swap to unofficial domains.
+                try:
+                    self._request("/")
+                except ValueError:
+                    raise
+                except requests.RequestException:
+                    pass
+            raise
         # The site puts some result cards in HTML comments for lazy loading.
         for comment in page.xpath("//comment()"):
             if re.search(r"/md5/[0-9a-f]{32}", comment.text or ""):

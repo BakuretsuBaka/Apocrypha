@@ -50,11 +50,12 @@ def source_session(source_id):
     if not isinstance(source, discover_sources.BrowserSource):
         abort(404)
     if request.method == "GET":
-        query = " ".join(re.findall(r"\w+", request.args.get("q", "")[:200]))
+        raw_query = request.args.get("q", "")[:200]
+        query = raw_query.strip() if source_id == "welib" else " ".join(re.findall(r"\w+", raw_query))
         base = source._connect_base
         if base in source._failed_mirrors:
             base = next((m for m in source._mirrors if m not in source._failed_mirrors), base)
-        if source_id == "annas":
+        if source_id in ("annas", "welib"):
             path = "/search?" + urlencode({"q": query})
         elif source_id == "zlib":
             path = "/s/" + quote(query, safe="")

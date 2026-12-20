@@ -8,8 +8,8 @@ A desktop book library and e-reader for macOS, Windows and Linux, built on [Cali
 
 - **Library** with covers, authors, series, tags, shelves and ratings, stored in the Calibre format.
 - **Metadata editing**, with lookup from Open Library, Google Books and others.
-- **Find books**: search Standard Ebooks, Project Gutenberg and Internet Archive, and add a book in one click.
-  Only public-domain and openly licensed books are offered.
+- **Find books**: search Standard Ebooks, Project Gutenberg, Internet Archive, Library Genesis, Anna’s Archive, Z-Library and WeLib.
+  Add available books to the library; use Connect source when a provider requires verification or sign-in.
 - **Upload** the files you already have.
 - **Built-in reader** for EPUB, PDF, TXT and comics.
 - **Send to Kindle** by email.

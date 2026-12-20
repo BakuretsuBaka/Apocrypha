@@ -48,7 +48,8 @@ def _check_page(response):
     title = title_match.group(1) if title_match else sample
     if any(marker in title for marker in (
             b"ddos-guard", b"checking your browser", b"verifying your browser",
-            b"diamwall", b"just a moment", b"ddos protection by")):
+            b"diamwall", b"just a moment", b"ddos protection by",
+            b"verify you are human")):
         raise ValueError("The source requires browser verification. Use Connect source in the desktop app.")
     if b"welcome to nginx" in sample:
         raise ValueError("The mirror is serving an nginx placeholder instead of its catalogue.")
@@ -746,6 +747,93 @@ class ZLibrary(BrowserSource):
             )
         return final_url, extension
 
+WELIB_BASE = "https://welib.gl"
+
+
+class WeLib(BrowserSource):
+    name = "WeLib"
+    id_pattern = re.compile(r"^[0-9a-f]{32}\.(?:pdf|epub|djvu|mobi|azw3|fb2|txt|cbr|cbz|docx|rtf|zip|unknown)$")
+
+    def __init__(self, base_url=None):
+        self._init_session([base_url or WELIB_BASE])
+
+    def search(self, query):
+        query = query.strip()
+        if not query:
+            return []
+        page = self._search_page(query, "/search", params={"q": query})
+        results = []
+        seen = set()
+        for card in page.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " book-card ")]'):
+            title_links = card.xpath('.//a[h2 and starts-with(@href, "/md5/")]')
+            if not title_links:
+                continue
+            link = title_links[0]
+            match = re.fullmatch(r"/md5/([0-9a-fA-F]{32})", urlparse(link.get("href", "")).path)
+            if not match:
+                continue
+            md5 = match.group(1).lower()
+            title = link.xpath("./h2")[0].text_content().strip()
+            if not title or md5 in seen:
+                continue
+            seen.add(md5)
+            authors = card.xpath('.//p[i[contains(@class, "user-edit")]]/a')
+            author = " ".join(a.text_content().strip() for a in authors)
+            images = card.xpath('.//img[@data-title]')
+            cover = urljoin(self._base + "/", images[0].get("src", "")) if images and images[0].get("src") else ""
+            if urlparse(cover).scheme not in ("http", "https"):
+                cover = ""
+            extension = ""
+            size = ""
+            year = ""
+            language = ""
+            formats = card.xpath('.//*[@data-md5 and @data-ext]/@data-ext')
+            metadata = card.xpath('.//div[contains(@class, "whitespace-nowrap")]/span[contains(@class, "uppercase")]')
+            if metadata:
+                for part in metadata[0].getparent().xpath("./span"):
+                    value = part.text_content().strip().lstrip("·").strip()
+                    if re.fullmatch(r"\d{4}", value):
+                        year = value
+                    elif re.fullmatch(r"[\d.]+\s*[KMGT]?B", value, re.I):
+                        size = value
+                    elif part == metadata[0]:
+                        if not formats:
+                            formats = [value.split("·")[0]]
+                    elif not language:
+                        language = value
+            if formats:
+                candidate = formats[0].strip().lower()
+                if self.id_pattern.fullmatch(md5 + "." + candidate):
+                    extension = candidate
+            results.append({
+                "id": md5 + "." + (extension or "unknown"),
+                "title": title,
+                "author": author,
+                "cover": cover,
+                "page": self._base + "/md5/" + md5,
+                "extension": extension,
+                "size": size,
+                "year": year,
+                "language": language,
+            })
+        return results
+
+    def resolve(self, book_id):
+        if not self.id_pattern.fullmatch(book_id):
+            raise ValueError("Unknown book.")
+        md5, extension = book_id.rsplit(".", 1)
+        detail = html.fromstring(self._request("/md5/" + md5).content)
+        # Only follow a download link advertised by the selected book's page.
+        # Do not fabricate server indices or bypass verification.
+        for href in detail.xpath("//a/@href"):
+            url = urljoin(self._base + "/", href)
+            parsed = urlparse(url)
+            if (parsed.scheme == "https" and parsed.netloc == urlparse(self._base).netloc
+                    and re.fullmatch(r"/auto_download/" + md5 + r"/\d+/\d+", parsed.path)):
+                return url, extension if extension != "unknown" else "pdf"
+        raise ValueError("WeLib did not provide a direct download link. Open the book listing to check availability.")
+
+
 SOURCES = {
     "standardebooks": StandardEbooks(),
     "gutenberg": Gutenberg(),
@@ -753,6 +841,7 @@ SOURCES = {
     "libgen": LibraryGenesis(),
     "annas": AnnasArchive(),
     "zlib": ZLibrary(),
+    "welib": WeLib(),
 }
 
 

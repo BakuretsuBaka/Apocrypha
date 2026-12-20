@@ -19,8 +19,8 @@ def matches_search(url, source_id, query):
     parsed = urlparse(url)
     if source_id == "zlib":
         return unquote(parsed.path).rstrip("/") == "/s/" + query
-    key = "q" if source_id == "annas" else "req"
-    path = "/search" if source_id == "annas" else "/index.php"
+    key = "q" if source_id in ("annas", "welib") else "req"
+    path = "/search" if source_id in ("annas", "welib") else "/index.php"
     return parsed.path == path and parse_qs(parsed.query).get(key, [""])[0] == query
 
 
@@ -40,7 +40,7 @@ def page_problem(snapshot):
     if "welcome to nginx" in title:
         return "placeholder"
     if any(word in title for word in ("ddos-guard", "diamwall", "checking your browser",
-                                      "verifying your browser", "just a moment")):
+                                      "verifying your browser", "just a moment", "verify you are human")):
         return "verification"
     if "/login" in urlparse(snapshot.get("url", "")).path:
         return "login"
@@ -180,7 +180,7 @@ class SourceBrowser:
         if (self._window is None or urlparse(self._window.get_current_url() or "").netloc
                 != urlparse(self._origin).netloc):
             return {"error": "Open Find books before connecting a source."}
-        if source_id not in ("annas", "zlib", "libgen"):
+        if source_id not in ("annas", "zlib", "libgen", "welib"):
             return {"error": "Unknown source."}
         if not self._lock.acquire(blocking=False):
             return {"error": "Finish connecting the other source first."}

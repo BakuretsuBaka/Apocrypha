@@ -56,7 +56,7 @@ def more():
     return response
 
 
-def _add_to_library(path, extension, title, author):
+def _add_to_library(path, extension, title, author, source=None, source_id=None):
     """Run a downloaded file through Calibre-Web's normal upload pipeline."""
     calibre_db.create_functions(config)
     with open(path, "rb") as stream:
@@ -66,6 +66,12 @@ def _add_to_library(path, extension, title, author):
     # PDF scans rarely carry usable metadata, so prefer what the source said.
     if extension == "pdf":
         meta = meta._replace(title=title, author=author or meta.author)
+
+    # Files with no picture of their own (most PDFs) get the source's cover.
+    if source and (extension == "pdf" or not meta.cover):
+        cover_path = path + ".cover.jpg"
+        if discover_sources.download_cover(source, source_id, cover_path):
+            meta = meta._replace(cover=cover_path)
 
     book, authors, title_dir = create_book_on_upload(False, meta)
     changed = edit_book_comments(Markup(meta.description).unescape(), book)
@@ -118,7 +124,8 @@ def add():
             with open(path, "w+b") as target:
                 extension = discover_sources.download(request.form.get("source"),
                                                       request.form.get("id"), target)
-            book_id = _add_to_library(path, extension, title, author)
+            book_id = _add_to_library(path, extension, title, author,
+                                      request.form.get("source"), request.form.get("id"))
     except requests.RequestException as exc:
         return failure(discover_sources.failure_reason(exc))
     except ValueError as exc:

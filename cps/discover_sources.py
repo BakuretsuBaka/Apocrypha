@@ -87,6 +87,9 @@ class Gutenberg:
             })
         return results
 
+    def cover_url(self, book_id):
+        return "https://www.gutenberg.org/cache/epub/{0}/pg{0}.cover.medium.jpg".format(book_id)
+
     def resolve(self, book_id):
         return "https://www.gutenberg.org/ebooks/{}.epub3.images".format(book_id), "epub"
 
@@ -178,6 +181,9 @@ class InternetArchive:
             })
         return results
 
+    def cover_url(self, book_id):
+        return "https://archive.org/services/img/" + quote(book_id)
+
     def resolve(self, book_id):
         item = _get("https://archive.org/metadata/" + quote(book_id)).json()
         metadata = item.get("metadata", {})
@@ -203,6 +209,27 @@ SOURCES = {
     "gutenberg": Gutenberg(),
     "archive": InternetArchive(),
 }
+
+
+def download_cover(source_id, book_id, target):
+    """Save the source's own cover thumbnail (a JPEG) to `target`; return True if it did.
+
+    Never raises: a missing or broken cover must not stop a book from being added.
+    """
+    source = SOURCES.get(source_id)
+    url = source.cover_url(book_id) if source is not None and hasattr(source, "cover_url") else None
+    if not url:
+        return False
+    try:
+        response = _get(url, timeout=(5, 15))
+        data = response.content
+    except (requests.RequestException, ValueError):
+        return False
+    if not data.startswith(b"\xff\xd8") or not 2048 < len(data) < 10 * 1024 * 1024:
+        return False
+    with open(target, "wb") as handle:
+        handle.write(data)
+    return True
 
 
 def standard_ebooks_cover(path):
